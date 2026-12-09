@@ -1,0 +1,94 @@
+package ekg.core
+
+import java.io.File
+import kotlin.test.*
+
+class JournalTest {
+    private fun tmp(): File = File.createTempFile("ekg", ".journal").also { it.delete(); it.deleteOnExit() }
+
+    @Test fun `Rundlauf Kopf Blocks Marker Ende`() {
+        val f = tmp()
+        val w = JournalWriter.create(f, sampleRateHz = 130, startEpochMs = 1_700_000_000_000L)
+        w.appendSamples(0, shortArrayOf(1, -2, 3))
+        w.appendMarker(2, MarkerSource.LAP_BUTTON)
+        w.close(CloseReason.NORMAL)
+        val c = JournalReader.read(f)
+        assertEquals(130, c.sampleRateHz)
+        assertEquals(1_700_000_000_000L, c.startEpochMs)
+        assertEquals(JournalStatus.COMPLETE, c.status)
+        assertContentEquals(shortArrayOf(1, -2, 3), c.samples.single().values)
+        assertEquals(0L, c.samples.single().firstIndex)
+        assertEquals(listOf(Marker(2, MarkerSource.LAP_BUTTON)), c.markers)
+        assertEquals(CloseReason.NORMAL, c.closeReason)
+    }
+
+    @Test fun `Luecke bleibt als Indexsprung sichtbar`() {
+        val f = tmp()
+        val w = JournalWriter.create(f, 130, 0)
+        w.appendSamples(0, ShortArray(10))
+        w.appendSamples(200, ShortArray(10))
+        w.close(CloseReason.NORMAL)
+        val c = JournalReader.read(f)
+        assertEquals(listOf(GapInfo(10, 200)), c.gaps)
+        assertEquals(20, c.samples.sumOf { it.values.size })
+    }
+
+    @Test fun `Datei ohne Ende ist offen`() {
+        val f = tmp()
+        val w = JournalWriter.create(f, 130, 0)
+        w.appendSamples(0, ShortArray(5))
+        // kein close: Absturz
+        assertEquals(JournalStatus.OPEN, JournalReader.read(f).status)
+    }
+
+    @Test fun `kaputte Pruefsumme wird erkannt`() {
+        val f = tmp()
+        val w = JournalWriter.create(f, 130, 0)
+        w.appendSamples(0, ShortArray(50) { it.toShort() })
+        w.appendSamples(50, ShortArray(50) { it.toShort() })
+        w.close(CloseReason.NORMAL)
+        val bytes = f.readBytes()
+        bytes[bytes.size / 2] = (bytes[bytes.size / 2].toInt() xor 0x55).toByte()
+        f.writeBytes(bytes)
+        assertEquals(JournalStatus.DAMAGED, JournalReader.read(f).status)
+    }
+
+    @Test fun `Rettung nach Abschneiden an jeder Stelle ergibt heile Datei mit Vorsprung`() {
+        val ref = tmp()
+        val w = JournalWriter.create(ref, 130, 5)
+        repeat(4) { w.appendSamples(it * 100L, ShortArray(100) { i -> (it * 100 + i).toShort() }) }
+        w.appendMarker(150, MarkerSource.LAP_BUTTON)
+        val full = ref.readBytes()
+        val headerLen = JournalFormat.HEADER_SIZE
+        var lastCount = -1
+        for (cut in headerLen..full.size) {
+            val f = tmp(); f.writeBytes(full.copyOf(cut))
+            val r = Journal.recover(f)
+            val c = JournalReader.read(f)
+            assertEquals(JournalStatus.COMPLETE, c.status, "cut=$cut")
+            assertEquals(CloseReason.RECOVERED, c.closeReason, "cut=$cut")
+            val n = c.samples.sumOf { it.values.size }
+            assertTrue(n >= lastCount, "monoton bei cut=$cut")
+            lastCount = n
+            // alle gelesenen Werte stimmen mit dem Original
+            c.samples.forEach { b -> b.values.forEachIndexed { i, v -> assertEquals((b.firstIndex + i).toShort(), v) } }
+            assertTrue(r.discardedBytes >= 0)
+        }
+        assertEquals(400, lastCount)
+    }
+
+    @Test fun `Rettung an sauberer Datei aendert nichts`() {
+        val f = tmp()
+        val w = JournalWriter.create(f, 130, 0)
+        w.appendSamples(0, ShortArray(10)); w.close(CloseReason.NORMAL)
+        val before = f.readBytes()
+        val r = Journal.recover(f)
+        assertFalse(r.changed)
+        assertContentEquals(before, f.readBytes())
+    }
+
+    @Test fun `kaputter Kopf wird nicht gerettet`() {
+        val f = tmp(); f.writeBytes(ByteArray(40) { 1 })
+        assertFailsWith<JournalException> { Journal.recover(f) }
+    }
+}

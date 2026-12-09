@@ -1,0 +1,26 @@
+# Übergabe EKG Karoo, Stufe 1
+
+Stand 9.12.2026, Schritt 1 von Stufe 1 fertig (Auftrag f-b14e2910, Karte CDD3701B-CD27-4C4E-A16F-87B31774D47C).
+
+## Fertig (Schritt 1)
+- Gerüst: Gradle-Multiprojekt, Modul `:core` (reines Kotlin).
+- `EcgSimulator` (130 Hz, µV, deterministisch, `skip` für Funkaussetzer), Schnittstelle `SampleSource` (hier später der H10-Adapter).
+- `Journal` (Format in `Journal.kt`), `JournalWriter`, `JournalReader`, `Journal.recover`.
+- `Recorder`: Blöcke 5 s, Lücken als Indexsprung, Marker sofort, Auto-Pause hält nie an.
+- Tests (19, grün): Simulator, Journal inkl. Abschneiden an jeder Byte-Stelle, Recorder, **CrashTest mit echtem Prozess-Kill**.
+
+## Testen
+```
+export JAVA_HOME=~/.gradle/jdks/eclipse_adoptium-25-aarch64-os_x.2/jdk-25.0.5+8/Contents/Home
+~/Development/orchestrator/tools/sparsam ./gradlew :core:test
+```
+
+## Nächste Schritte (Reihenfolge)
+1. Weiteres im `:core`: EDF+- und CSV-Export mit Prüfsumme (Test: EDF+ wieder einlesen, Marker als Annotationen), Liste/Detail-Modell, Löschen mit Rückfrage-Daten, STOPP-Zweimal-Logik und „Weiter aufzeichnen“ (5 min; braucht Wiederöffnen eines geschlossenen Journals), Kontaktampel (10 s), Speicherwarnung (< 500 MB), Wiederverbinden/Lücken.
+2. `:app` (Android): braucht `io.hammerhead:karoo-ext` (GitHub Packages, ohne Token 401, siehe KarooFuel `settings.gradle.kts`) → **Zugang klären, Frage an die Karte** (nichts umgehen). Zusätzlich fehlt ein Emulator-System-Image (`~/Library/Android/sdk/system-images` leer, nur Plattformen 35 und 36.1) und ein AVD.
+3. Datenfeld „EKG“ klein/groß, Liste/Detail, Einstellungen, hell/dunkel, Bilder aller Zustände (Mockups unter `orchestrator/runtime/ekg-konzept/mockups`), Rundentaste/Controller-Taste, USB-Export.
+4. Anleitung T1 bis T3 für Linos Gerät; Abnahme.
+
+## Offen / Hinweise
+- Nichts am Gurt geprüft; „läuft mit Beispieldaten“ heißt nicht „läuft am Gurt“.
+- post_progress war in diesem Lauf nicht möglich (Todolino-Anmeldung fehlt): Text steht in der Rückmeldung.
