@@ -9,6 +9,9 @@ Stand 9.12.2026, Schritt 1 von Stufe 1 fertig (Auftrag f-b14e2910, Karte CDD3701
 - `Recorder`: Blöcke 5 s, Lücken als Indexsprung, Marker sofort, Auto-Pause hält nie an.
 - Tests (19, grün): Simulator, Journal inkl. Abschneiden an jeder Byte-Stelle, Recorder, **CrashTest mit echtem Prozess-Kill**.
 
+## Fertig (Schritt 2, Kern-Rest)
+- 2a EDF+/CSV-Export mit SHA-256 (`Exporter`): EDF+C mit Anmerkungen Marker/Luecke (Lücken als −32768 + Anmerkung), CSV nur echte Werte, Ereignisdatei, alles-oder-nichts, Merker `.exported`. Test mit eigenem EDF-Leser.
+
 ## Testen
 ```
 export JAVA_HOME=~/.gradle/jdks/eclipse_adoptium-25-aarch64-os_x.2/jdk-25.0.5+8/Contents/Home
