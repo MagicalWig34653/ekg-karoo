@@ -11,6 +11,7 @@ Stand 9.12.2026, Schritt 1 von Stufe 1 fertig (Auftrag f-b14e2910, Karte CDD3701
 
 ## Fertig (Schritt 2, Kern-Rest)
 - 2a EDF+/CSV-Export mit SHA-256 (`Exporter`): EDF+C mit Anmerkungen Marker/Luecke (Lücken als −32768 + Anmerkung), CSV nur echte Werte, Ereignisdatei, alles-oder-nichts, Merker `.exported`. Test mit eigenem EDF-Leser.
+- 2b `RecordingStore`: Liste (neueste zuerst: Dauer, Lücken, Marker, Zustand, exportiert), Detail, Rettung beim Start (laufende Aufnahme ausgenommen), Löschen nur mit `confirmed = true` plus `DeletePrompt` (Datum, Dauer, exportiert). Kein Aufräumen von selbst (Test).
 
 ## Testen
 ```
