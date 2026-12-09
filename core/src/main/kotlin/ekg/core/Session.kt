@@ -98,6 +98,12 @@ class RecordingSession(
         if (state == SessionState.STOPPED_RESUMABLE && t - stoppedAt > RESUME_WINDOW_MS) close()
     }
 
+    @Synchronized fun stats(): SessionStats {
+        val r = recorder
+        return SessionStats(state, (r?.position ?: 0L).toDouble() / sampleRateHz, (r?.gapSamples ?: 0L).toDouble() / sampleRateHz,
+            r?.gapCount ?: 0, r?.markerCount ?: 0, r?.writeError ?: false)
+    }
+
     private fun close() {
         if (state == SessionState.IDLE || state == SessionState.CLOSED) return
         recorder!!.stop(CloseReason.NORMAL)
