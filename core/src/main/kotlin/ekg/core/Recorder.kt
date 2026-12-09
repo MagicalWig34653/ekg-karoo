@@ -41,10 +41,15 @@ class Recorder(
     }
 
     @Synchronized fun onRidePause(manual: Boolean) {
-        if (manual && stopOnManualPause) { flush(); paused = true }
+        if (manual && stopOnManualPause) pause()
     }
 
-    @Synchronized fun onRideResume() { paused = false }
+    @Synchronized fun onRideResume() = resume()
+
+    /** Hält die Aufnahme an (Werte werden verworfen), das Journal bleibt offen. */
+    @Synchronized fun pause() { flush(); paused = true }
+
+    @Synchronized fun resume() { paused = false }
 
     @Synchronized fun stop(reason: CloseReason) {
         if (stopped) return

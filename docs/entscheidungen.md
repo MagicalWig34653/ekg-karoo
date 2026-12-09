@@ -13,3 +13,4 @@ Grundlage: `~/Development/orchestrator/runtime/ekg-konzept/` (konzept-kurz.md gi
 | 9.12.2026 | Auto-Pause hält nie an; `stopOnManualPause` ab Werk aus (im `Recorder`) | Konzept §2 |
 | 9.12.2026 | Build: Gradle 9.9.1 (lokal vorhanden), JDK 25 (Gradle-JDK), Ziel JVM 17 | Android-Modul braucht später 17 |
 | 9.12.2026 | EDF+C statt EDF+D; Lücken = Digitalwert −32768 plus Anmerkung „Luecke“ (Beginn, Dauer); echter Wert −32768 wird −32767; Zeiten UTC; CSV nur echte Werte, Marker/Lücken in `.ereignisse.csv`; Prüfsumme SHA-256 im sha256sum-Format | EDF+D kann Lücken nicht auf Sample-Genauigkeit; nichts erfinden, aber jeder Leser sieht die Lücke |
+| 9.12.2026 | STOPP: Journal bleibt in den 5 Minuten „Weiter aufzeichnen“ offen (Ende-Block erst nach Ablauf, Fahrtende oder Beenden); erstes Tippen verfällt nach 5 s | gleiche Datei ohne Wiederöffnen eines geschlossenen Journals; Absturz in der Zeit wird wie jeder andere gerettet |

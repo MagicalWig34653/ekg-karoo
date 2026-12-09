@@ -1,0 +1,106 @@
+package ekg.core
+
+import java.io.File
+import java.time.Instant
+import java.time.ZoneOffset
+import java.time.format.DateTimeFormatter
+
+enum class SessionState { IDLE, RECORDING, STOP_ARMED, STOPPED_RESUMABLE, CLOSED }
+enum class StartMode { WITH_RIDE, MANUAL }
+enum class StopResult { ARMED, STOPPED, IGNORED }
+
+/**
+ * Ablauf einer Aufzeichnung für die Karoo-Erweiterung (ohne Android):
+ * Start mit der Fahrt (Standard) oder von Hand, STOPP erst beim zweiten Tippen, danach [RESUME_WINDOW_MS]
+ * lang „Weiter aufzeichnen“ in derselben Datei. Das Journal bleibt in dieser Zeit offen (absturzsicher,
+ * [RecordingStore.recoverAll] rettet es). Das Ende der Fahrt schließt sofort. Die Zeit kommt von [clock].
+ */
+class RecordingSession(
+    private val dir: File,
+    private val clock: () -> Long,
+    private val sampleRateHz: Int = 130,
+    private val startMode: StartMode = StartMode.WITH_RIDE,
+    private val stopOnManualPause: Boolean = false,
+) {
+    companion object {
+        const val ARM_WINDOW_MS = 5_000L
+        const val RESUME_WINDOW_MS = 5 * 60_000L
+        private val NAME = DateTimeFormatter.ofPattern("yyyyMMdd-HHmmss").withZone(ZoneOffset.UTC)
+    }
+
+    var state = SessionState.IDLE
+        private set
+    var id: String? = null
+        private set
+    var startEpochMs: Long = 0
+        private set
+    private var recorder: Recorder? = null
+    private var armedAt = 0L
+    private var stoppedAt = 0L
+
+    private fun begin() {
+        dir.mkdirs()
+        startEpochMs = clock()
+        val base = NAME.format(Instant.ofEpochMilli(startEpochMs))
+        var n = 1
+        var name = base
+        while (File(dir, "$name.journal").exists()) name = "$base-${++n}"
+        id = name
+        recorder = Recorder(JournalWriter.create(File(dir, "$name.journal"), sampleRateHz, startEpochMs),
+            sampleRateHz, stopOnManualPause = stopOnManualPause)
+        state = SessionState.RECORDING
+    }
+
+    private fun idle() = state == SessionState.IDLE || state == SessionState.CLOSED
+
+    @Synchronized fun onRideStart() { if (startMode == StartMode.WITH_RIDE && idle()) begin() }
+    @Synchronized fun startManual() { if (idle()) begin() }
+
+    @Synchronized fun feed(firstIndex: Long, values: ShortArray) {
+        if (state == SessionState.RECORDING || state == SessionState.STOP_ARMED) recorder!!.feed(firstIndex, values)
+    }
+
+    @Synchronized fun marker(source: MarkerSource): Boolean {
+        if (state != SessionState.RECORDING && state != SessionState.STOP_ARMED) return false
+        recorder!!.marker(source)
+        return true
+    }
+
+    @Synchronized fun onRidePause(manual: Boolean) { if (state == SessionState.RECORDING) recorder!!.onRidePause(manual) }
+    @Synchronized fun onRideResume() { if (state == SessionState.RECORDING) recorder!!.onRideResume() }
+
+    @Synchronized fun stopTap(): StopResult {
+        tick()
+        return when (state) {
+            SessionState.RECORDING -> { state = SessionState.STOP_ARMED; armedAt = clock(); StopResult.ARMED }
+            SessionState.STOP_ARMED -> {
+                recorder!!.pause(); state = SessionState.STOPPED_RESUMABLE; stoppedAt = clock(); StopResult.STOPPED
+            }
+            else -> StopResult.IGNORED
+        }
+    }
+
+    /** „Weiter aufzeichnen“; nur innerhalb von [RESUME_WINDOW_MS] nach STOPP. */
+    @Synchronized fun resume(): Boolean {
+        tick()
+        if (state != SessionState.STOPPED_RESUMABLE) return false
+        recorder!!.resume(); state = SessionState.RECORDING
+        return true
+    }
+
+    @Synchronized fun onRideEnd() = close()
+    @Synchronized fun shutdown() = close()
+
+    /** Läuft die Fristen ab; die Erweiterung ruft das regelmäßig auf. */
+    @Synchronized fun tick() {
+        val t = clock()
+        if (state == SessionState.STOP_ARMED && t - armedAt > ARM_WINDOW_MS) state = SessionState.RECORDING
+        if (state == SessionState.STOPPED_RESUMABLE && t - stoppedAt > RESUME_WINDOW_MS) close()
+    }
+
+    private fun close() {
+        if (state == SessionState.IDLE || state == SessionState.CLOSED) return
+        recorder!!.stop(CloseReason.NORMAL)
+        state = SessionState.CLOSED
+    }
+}
