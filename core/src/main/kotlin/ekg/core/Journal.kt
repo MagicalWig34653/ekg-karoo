@@ -58,7 +58,14 @@ object JournalFormat {
     }
 }
 
-class JournalWriter private constructor(private val raf: RandomAccessFile) {
+/** Ziel für Blöcke; im Test austauschbar. */
+interface JournalSink {
+    fun appendSamples(firstIndex: Long, values: ShortArray)
+    fun appendMarker(sampleIndex: Long, source: MarkerSource)
+    fun close(reason: CloseReason)
+}
+
+class JournalWriter private constructor(private val raf: RandomAccessFile) : JournalSink {
     private var closed = false
 
     companion object {
@@ -86,19 +93,19 @@ class JournalWriter private constructor(private val raf: RandomAccessFile) {
         raf.fd.sync()
     }
 
-    fun appendSamples(firstIndex: Long, values: ShortArray) {
+    override fun appendSamples(firstIndex: Long, values: ShortArray) {
         val bb = ByteBuffer.allocate(8 + values.size * 2)
         bb.putLong(firstIndex)
         values.forEach { bb.putShort(it) }
         write(JournalFormat.block(JournalFormat.T_SAMPLES, bb.array()))
     }
 
-    fun appendMarker(sampleIndex: Long, source: MarkerSource) {
+    override fun appendMarker(sampleIndex: Long, source: MarkerSource) {
         val bb = ByteBuffer.allocate(9).putLong(sampleIndex).put(source.code.toByte())
         write(JournalFormat.block(JournalFormat.T_MARKER, bb.array()))
     }
 
-    @Synchronized fun close(reason: CloseReason) {
+    @Synchronized override fun close(reason: CloseReason) {
         if (closed) return
         write(JournalFormat.block(JournalFormat.T_END, byteArrayOf(reason.code.toByte())))
         closed = true

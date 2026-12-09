@@ -13,6 +13,7 @@ Stand 9.12.2026, Schritt 1 von Stufe 1 fertig (Auftrag f-b14e2910, Karte CDD3701
 - 2a EDF+/CSV-Export mit SHA-256 (`Exporter`): EDF+C mit Anmerkungen Marker/Luecke (Lücken als −32768 + Anmerkung), CSV nur echte Werte, Ereignisdatei, alles-oder-nichts, Merker `.exported`. Test mit eigenem EDF-Leser.
 - 2b `RecordingStore`: Liste (neueste zuerst: Dauer, Lücken, Marker, Zustand, exportiert), Detail, Rettung beim Start (laufende Aufnahme ausgenommen), Löschen nur mit `confirmed = true` plus `DeletePrompt` (Datum, Dauer, exportiert). Kein Aufräumen von selbst (Test).
 - 2c `RecordingSession`: Start mit der Fahrt/von Hand, STOPP zweimal (Wartezeit 5 s), „Weiter aufzeichnen“ 5 min in derselben, bis dahin offenen Datei (Lücke sichtbar, Absturz rettbar), Ende der Fahrt schließt sofort, Auto-Pause hält nie an, Marker nur beim Aufzeichnen. Zeit über `clock`, Fristen über `tick()`.
+- 2d `ContactMonitor` (Kontaktampel: 10 s prüfen, gut/schlecht/kein Signal, Meldung einmal je Aufzeichnung, 8 s sichtbar), `StorageMonitor` (Warnung < 500 MB, Restzeit, Lesefehler → unbekannt), `Recorder` übersteht Schreibfehler (Werte bleiben im Speicher, `writeError`) und zählt Lücken/Marker/Werte fürs Feld (`JournalSink` als Naht).
 
 ## Testen
 ```
