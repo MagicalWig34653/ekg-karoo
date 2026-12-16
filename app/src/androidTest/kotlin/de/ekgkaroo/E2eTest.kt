@@ -257,7 +257,8 @@ class E2eTest {
 
     @Test fun f_listeDetailExportLoeschen() {
         var a = start("list")
-        see("Noch keine Aufzeichnung"); shot("B20-liste-leer")
+        see("Noch keine Aufzeichnung"); see("Gurt wählen"); shot("B20-liste-leer")
+        tap("Gurt wählen"); see("EKG-Sensor wählen")
         finish(a)
 
         val now = System.currentTimeMillis()

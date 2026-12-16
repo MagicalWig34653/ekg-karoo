@@ -11,6 +11,8 @@ import android.bluetooth.le.ScanCallback
 import android.bluetooth.le.ScanResult
 import android.content.Intent
 import android.content.pm.PackageManager
+import android.net.Uri
+import android.provider.Settings
 import android.os.Build
 import android.os.Bundle
 import android.os.Environment
@@ -171,6 +173,8 @@ class MainActivity : Activity() {
                     if (app.prefs.startMode == StartMode.WITH_RIDE) "Sie beginnt von selbst, sobald du eine Fahrt startest."
                     else "Starte sie im EKG-Feld mit START.", top = 4,
                 )
+                if (app.demo) text("Noch ist kein Gurt gewählt: Bis dahin werden Beispieldaten aufgezeichnet.", color = R.color.warn, top = 4)
+                button("Gurt wählen") { open("sensor") }
             }
             return
         }
@@ -340,7 +344,12 @@ class MainActivity : Activity() {
     }
 
     override fun onRequestPermissionsResult(code: Int, permissions: Array<String>, results: IntArray) {
-        if (screen == "sensor") { if (permitted()) startScan(); show() }
+        if (screen != "sensor") return
+        if (permitted()) startScan()
+        // nach zweimaligem Ablehnen fragt Android nicht mehr: dann in die App-Einstellungen
+        else if (permissions.none { shouldShowRequestPermissionRationale(it) }) startActivity(
+            Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS, Uri.fromParts("package", packageName, null)))
+        show()
     }
 
     private fun choose(address: String?) {
@@ -461,7 +470,7 @@ class MainActivity : Activity() {
         }
         card {
             text("Controller-Taste", 15f, bold = true)
-            text("Unter Sensoren › Controller mit „EKG-Marker setzen“ belegen. Die Rundentaste markiert immer.", 12f, R.color.muted)
+            text("In den Karoo-Einstellungen eine Taste mit „EKG-Marker setzen“ belegen. Die Rundentaste markiert immer.", 12f, R.color.muted)
         }
         if (engine.activeId != null) text("Änderungen gelten ab der nächsten Aufzeichnung.", 12f, R.color.warn, top = 6)
         text(NOT_MEDICAL, 11f, R.color.muted, top = 10, center = true)

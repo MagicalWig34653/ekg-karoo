@@ -1,4 +1,4 @@
-# Entscheidungen EKG Karoo (vertraulich, nur Lino; lokales Repo, kein Remote)
+# Entscheidungen EKG Karoo (vertraulich, nur Lino; Repo mit privatem Remote)
 
 Grundlage: `~/Development/orchestrator/runtime/ekg-konzept/` (konzept-kurz.md gilt bei Widerspruch). Widerspruch zu dortigen Entscheidungen: keiner.
 
@@ -17,3 +17,11 @@ Grundlage: `~/Development/orchestrator/runtime/ekg-konzept/` (konzept-kurz.md gi
 | 9.12.2026 | Kontaktampel nach Signal: 2-s-Fenster je Sekunde, schlecht = Spannweite < 200 µV oder Median der zweiten Differenz > 200 µV, Umschalten erst nach 3 gleichen Fenstern; Schwellen sind Schätzung, an echten Fahrten nachstellen [prüfen H3] | Hysterese gegen Flackern; langsamer Puls (40/min) bleibt gut |
 | 9.12.2026 | Schreibfehler/Speicher voll halten die Aufzeichnung nicht an und werfen nicht in den Funk-Thread; Werte bleiben im Speicher und werden nachgeschrieben | Konzept §4: Aufzeichnung hat Vorrang |
 | 9.12.2026 | Gurt-Anbindung als `StrapAdapter` mit Index relativ zum Aufzeichnungsbeginn (zeitbasiert); Wiederverbinden 1/2/4/8/15 s; Daten zwischen Abbruch und Wiederverbinden gelten als verloren | H10 speichert nichts selbst (Konzept §4); echter Adapter erst gegen die Doku und mit dem Gurt (H1, H4) |
+| 16.12.2026 | karoo-ext 1.1.10 über GitHub Packages; der Build holt den Zugang aus `gh auth token` (oder `GITHUB_TOKEN`), nichts im Repo | Lino, Frage E74CE52E: gh-Anmeldung nur zum Laden dieser Bibliothek |
+| 16.12.2026 | Feld als `RemoteViews` aus XML, Seiten als Views im Code; keine Compose/Glance-Abhängigkeit | wenig Code, Farben folgen hell/dunkel über Ressourcen; `View` ist in RemoteViews verboten |
+| 16.12.2026 | Feldzustände und Texte entstehen in `:core` (`EkgEngine.field()`), `:app` zeichnet nur | in Sekunden am Mac testbar |
+| 16.12.2026 | minSdk 30, targetSdk 31 (Karoo 3, Android 12); Export nach `Documents/EKG` | per USB erreichbar ohne Zusatzrecht |
+| 16.12.2026 | Ohne gewählten H10 kommen Beispieldaten; überall beschriftet, Gurtname liegt neben jeder Aufzeichnung (`.journal.strap`), Dateiname endet auf `_Beispiel` | T1 bis T3 gehen ohne Gurt, Verwechslung ausgeschlossen halten |
+| 16.12.2026 | H10 direkt über Android-BLE nach Polar-PMD-Doku, ohne Polar-SDK | kein weiteres Paket; am Gurt ungeprüft (H1, H4) |
+| 16.12.2026 | Rundentaste: jede Runde außer erkennbar automatischen (Strecke, Zeit, Ort …) ist ein Marker | Auslöser-Werte sind nicht dokumentiert; am Gerät prüfen (T8) |
+| 16.12.2026 | Kein CI: Tests laufen lokal (`:core:test`, `tools/e2e.sh`) | CI bräuchte ein Token-Secret für karoo-ext und einen Emulator |
