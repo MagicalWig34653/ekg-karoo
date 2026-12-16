@@ -110,7 +110,10 @@ class EkgEngine(
         if (active()) return
         reset()
         start()
-        if (active()) { newPipeline(); savedAt = clock(); pipeline.tick() }
+        if (!active()) return
+        // nur Beiwerk: scheitert das, läuft die Aufzeichnung trotzdem
+        runCatching { File(dir, "${session.id}.journal.strap").writeText(strapName()) }
+        newPipeline(); savedAt = clock(); pipeline.tick()
     }
 
     @Synchronized fun rideState(next: Ride) {

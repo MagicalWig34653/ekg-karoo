@@ -13,6 +13,8 @@ data class RecordingSummary(
     val state: RecordingState,
     val exported: Boolean,
     val sizeBytes: Long,
+    /** Womit aufgezeichnet wurde, damit Beispieldaten nie wie echte aussehen; null = unbekannt. */
+    val strap: String? = null,
 )
 
 class RecordingDetail(val summary: RecordingSummary, val gaps: List<GapInfo>, val markers: List<Marker>)
@@ -35,6 +37,7 @@ class RecordingStore(private val dir: File) {
     private fun summarize(f: File): Pair<RecordingSummary, JournalContents?> {
         val id = f.name.removeSuffix(".journal")
         val exported = Exporter.wasExported(f)
+        val strap = File(f.path + ".strap").takeIf { it.isFile }?.readText()?.ifBlank { null }
         return try {
             val c = JournalReader.read(f)
             val rate = c.sampleRateHz
@@ -46,9 +49,9 @@ class RecordingStore(private val dir: File) {
                 else -> RecordingState.COMPLETE
             }
             RecordingSummary(id, c.startEpochMs, end.toDouble() / rate, c.gapSamples.toDouble() / rate,
-                c.markers.size, state, exported, f.length()) to c
+                c.markers.size, state, exported, f.length(), strap) to c
         } catch (e: JournalException) {
-            RecordingSummary(id, f.lastModified(), 0.0, 0.0, 0, RecordingState.UNREADABLE, exported, f.length()) to null
+            RecordingSummary(id, f.lastModified(), 0.0, 0.0, 0, RecordingState.UNREADABLE, exported, f.length(), strap) to null
         }
     }
 
@@ -84,6 +87,7 @@ class RecordingStore(private val dir: File) {
         check(confirmed) { "Löschen braucht die Bestätigung" }
         val f = file(id)
         File(f.path + ".exported").delete()
+        File(f.path + ".strap").delete()
         check(f.delete()) { "Löschen gescheitert" }
     }
 }
