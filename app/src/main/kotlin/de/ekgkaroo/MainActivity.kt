@@ -327,6 +327,7 @@ class MainActivity : Activity() {
     @SuppressLint("MissingPermission")
     private fun startScan() {
         found.clear()
+        found.putAll(app.testStraps)
         scanUntil = System.currentTimeMillis() + 10_000
         try { bluetooth()?.bluetoothLeScanner?.startScan(scan) } catch (e: SecurityException) { Log.w("EKG", "Suche", e) }
     }
@@ -357,7 +358,7 @@ class MainActivity : Activity() {
         }
         val bt = bluetooth()
         when {
-            bt == null || !bt.isEnabled -> card(R.drawable.card_warn) {
+            bt == null || !bt.isEnabled || app.testBluetoothOff -> card(R.drawable.card_warn) {
                 text("Bluetooth ist aus", 15f, R.color.warn, bold = true)
                 text("Ohne Bluetooth findet der Karoo den Gurt nicht. Schalte es in den Karoo-Einstellungen ein.", top = 4)
                 button("Noch einmal prüfen", Button.SECONDARY) { show() }
@@ -413,8 +414,8 @@ class MainActivity : Activity() {
             val c = engine.contactState()
             val (label, color) = when (c) {
                 ContactState.CHECKING -> "Wird geprüft …" to R.color.text
-                ContactState.GOOD -> "▮▮▮▮ Gut" to R.color.good
-                ContactState.POOR -> "▮▯▯▯ Schlecht" to R.color.warn
+                ContactState.GOOD -> "▂▄▆█ Gut" to R.color.good
+                ContactState.POOR -> "▂ Schlecht" to R.color.warn
                 ContactState.NONE -> "Kein Signal" to R.color.danger
             }
             state.text = label
@@ -460,7 +461,7 @@ class MainActivity : Activity() {
         }
         card {
             text("Controller-Taste", 15f, bold = true)
-            text("Am Karoo unter Sensoren › Controller eine Taste mit „EKG-Marker setzen“ belegen. Die Rundentaste setzt immer einen Marker.", 12f, R.color.muted)
+            text("Unter Sensoren › Controller mit „EKG-Marker setzen“ belegen. Die Rundentaste markiert immer.", 12f, R.color.muted)
         }
         if (engine.activeId != null) text("Änderungen gelten ab der nächsten Aufzeichnung.", 12f, R.color.warn, top = 6)
         text(NOT_MEDICAL, 11f, R.color.muted, top = 10, center = true)

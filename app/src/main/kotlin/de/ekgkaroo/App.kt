@@ -48,6 +48,10 @@ class App : Application() {
     @Volatile var demoNoiseUv = 15.0
     /** Nur für Tests: Export künstlich verzögern, um „Export läuft“ zu sehen. */
     @Volatile var exportDelayMs = 0L
+    /** Nur für Tests: Der Emulator lässt Bluetooth nicht zuverlässig abschalten. */
+    @Volatile var testBluetoothOff = false
+    /** Nur für Tests: Gurte, die die Suche im Emulator „findet“ (Adresse zu Name). */
+    @Volatile var testStraps: Map<String, String> = emptyMap()
 
     private var h10: H10Adapter? = null
     private var wake: PowerManager.WakeLock? = null

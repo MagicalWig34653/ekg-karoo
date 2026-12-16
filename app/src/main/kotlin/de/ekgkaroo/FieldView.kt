@@ -30,8 +30,8 @@ object FieldView {
             recording -> R.drawable.card_rec
             else -> R.drawable.card
         })
+        show(R.id.dot, recording)
         text(R.id.title, when {
-            recording -> "● ${f.title}"
             f.kind == FieldKind.STOPPED -> "■ ${f.title}"
             else -> f.title
         })
@@ -41,17 +41,24 @@ object FieldView {
         // In den kleinen Größen ist für eine Speicherwarnung nur Platz, wenn die Unterzeile weicht.
         val warning = f.storageWarning
         val line = if (f.kind == FieldKind.OFF) null else f.headline
-        val bars = when (f.contact) { ContactState.GOOD -> "▮▮▮▮ "; ContactState.POOR -> "▮▯▯▯ "; else -> "" }
+        val bars = when (f.contact.takeIf { f.kind != FieldKind.STOP_ARMED && f.kind != FieldKind.CHECKING }) { ContactState.GOOD -> "▂▄▆█ "; ContactState.POOR -> "▂ "; else -> "" }
+        val crowded = !big && warning != null
         val good = f.contact == ContactState.GOOD && (f.kind == FieldKind.RUNNING || f.kind == FieldKind.AUTO_PAUSE) || f.kind == FieldKind.STOPPED
         val warn = f.kind == FieldKind.POOR || f.kind == FieldKind.STRAP_LOST
         val headline = if (line == null) null else bars + line +
             if (!big && f.kind == FieldKind.RUNNING && f.savedText != null) " · ${f.savedText}" else ""
-        text(R.id.headline, headline.takeIf { !good && !warn })
-        text(R.id.headline_good, headline.takeIf { good })
-        text(R.id.headline_warn, headline.takeIf { warn })
+        text(R.id.headline, headline.takeIf { !good && !warn && !crowded })
+        text(R.id.headline_good, headline.takeIf { good && !crowded })
+        text(R.id.headline_warn, headline.takeIf { warn && !crowded })
         text(R.id.detail, when {
             f.kind == FieldKind.OFF -> f.headline
-            !big && (warning != null || f.kind == FieldKind.STRAP_LOST) -> if (f.kind == FieldKind.STRAP_LOST) "Aufzeichnung läuft, verbinde neu · Lücken ${f.gapText}" else null
+            big -> f.detail
+            // klein: höchstens eine kurze Zeile, sonst rutschen die Tasten aus dem Feld
+            warning != null -> null
+            f.kind == FieldKind.STRAP_LOST -> "Verbinde neu · Lücken ${f.gapText}"
+            f.kind == FieldKind.STOP_ARMED -> "Ohne zweites Tippen läuft sie weiter."
+            f.kind == FieldKind.STOPPED -> "Weiter in derselben Aufzeichnung."
+            f.kind == FieldKind.CHECKING -> "Gesichert wird schon."
             else -> f.detail
         })
 

@@ -1,4 +1,5 @@
 <resources>
+    <bool name="light_bars">true</bool>
     <color name="bg">#F1F3F5</color>
     <color name="card">#FFFFFF</color>
     <color name="text">#101418</color>
