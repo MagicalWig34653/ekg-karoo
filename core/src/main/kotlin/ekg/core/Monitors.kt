@@ -22,7 +22,8 @@ class ContactMonitor(private val sampleRateHz: Int = 130, private val clock: () 
 
     private val createdAt = clock()
     private var firstDataAt = -1L
-    private var lastDataAt = -1L
+    var lastDataAt = -1L
+        private set
     private val buffer = ArrayList<Short>()
     private val flags = ArrayDeque<Boolean>() // true = Fenster schlecht
     private var current = ContactState.CHECKING

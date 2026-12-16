@@ -38,6 +38,9 @@ class RecordingSession(
     private var armedAt = 0L
     private var stoppedAt = 0L
 
+    val savedSamples: Long @Synchronized get() = recorder?.savedSamples ?: 0
+    val paused: Boolean @Synchronized get() = recorder?.paused ?: false
+
     private fun begin() {
         dir.mkdirs()
         startEpochMs = clock()
@@ -90,6 +93,9 @@ class RecordingSession(
 
     @Synchronized fun onRideEnd() = close()
     @Synchronized fun shutdown() = close()
+
+    @Synchronized fun armedRemainingMs(): Long =
+        if (state == SessionState.STOP_ARMED) maxOf(0, ARM_WINDOW_MS - (clock() - armedAt)) else 0
 
     /** Läuft die Fristen ab; die Erweiterung ruft das regelmäßig auf. */
     @Synchronized fun tick() {

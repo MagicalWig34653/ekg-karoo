@@ -30,6 +30,9 @@ class Recorder(
 
     /** Index hinter dem letzten gelieferten Wert. */
     val position: Long @Synchronized get() = nextIndex
+    /** Werte, die schon im Journal stehen (für „gesichert vor … s“). */
+    var savedSamples = 0L
+        private set
     var recordedSamples = 0
         private set
     var gapSamples = 0L
@@ -55,6 +58,7 @@ class Recorder(
         try {
             while (pending.size >= blockSamples) {
                 writer.appendSamples(pendingFirst, pending.copyOfRange(0, blockSamples))
+                savedSamples += blockSamples
                 pending = pending.copyOfRange(blockSamples, pending.size)
                 pendingFirst += blockSamples
             }
@@ -91,6 +95,7 @@ class Recorder(
         if (pending.isEmpty() || writeError) return
         try {
             writer.appendSamples(pendingFirst, pending)
+            savedSamples += pending.size
             pendingFirst += pending.size
             pending = ShortArray(0)
         } catch (e: IOException) { writeError = true }

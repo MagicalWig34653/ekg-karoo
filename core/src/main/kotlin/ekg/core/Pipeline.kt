@@ -52,8 +52,10 @@ class StrapPipeline(
     private val session: RecordingSession,
     private val sampleRateHz: Int = 130,
     private val backoffMs: List<Long> = listOf(1000, 2000, 4000, 8000, 15000),
+    private val onSamples: (ShortArray) -> Unit = {},
     private val clock: () -> Long,
 ) {
+    private val createdAt = clock()
     var link = LinkState.RECONNECTING
         private set
     val contact = ContactMonitor(sampleRateHz, clock)
@@ -74,9 +76,12 @@ class StrapPipeline(
         }
         if (link != LinkState.CONNECTED) return
         try {
-            for (p in adapter.read(now, session.startEpochMs)) {
+            // ohne laufende Aufzeichnung zählen die Indizes ab Bau der Pipeline (Kontakt ausprobieren)
+            val origin = if (session.state == SessionState.IDLE) createdAt else session.startEpochMs
+            for (p in adapter.read(now, origin)) {
                 contact.feed(p.values)
                 if (recording) session.feed(p.firstIndex, p.values)
+                onSamples(p.values)
             }
         } catch (e: StrapDisconnected) {
             link = LinkState.RECONNECTING
