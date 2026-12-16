@@ -80,7 +80,7 @@ class EngineTest {
         val f = e.field()
         assertEquals(FieldKind.STRAP_LOST, f.kind)
         assertEquals("REC läuft weiter", f.title)
-        assertEquals("Kein Signal vom Gurt seit 0:12.", f.headline)
+        assertEquals("Kein Signal vom Gurt, schon 12 s.", f.headline)
         assertNull(f.contact)
         assertTrue(f.detail!!.contains("Versuch "), f.detail)
         assertEquals("1 (läuft, 0:12)", f.gapText)
@@ -156,5 +156,35 @@ class EngineTest {
     @Test fun `Rundentaste markiert, automatische Runden nicht`() {
         for (t in listOf("manual", "MANUAL", "button", "unbekannt")) assertTrue(isManualLap(t), t)
         for (t in listOf("distance", "time", "position_lap", "session_end", "auto")) assertFalse(isManualLap(t), t)
+    }
+
+    @Test fun `gestoppt sagt, wie lange Weiter aufzeichnen noch geht`() {
+        val e = engine()
+        e.rideState(Ride.RECORDING); e.run(20); e.stopTap(); e.stopTap()
+        assertEquals("Noch 5:00 min: gleiche Aufzeichnung.", e.field().detail)
+        e.run(30)
+        assertEquals("Noch 4:30 min: gleiche Aufzeichnung.", e.field().detail)
+        e.run(271)
+        assertEquals(FieldKind.OFF, e.field().kind)
+    }
+
+    @Test fun `Gurt-Akku steht im Feld, bei Funkverlust nur der letzte Stand`() {
+        outages = listOf(20_000L..200_000L)
+        val e = engine()
+        e.rideState(Ride.RECORDING); e.run(15)
+        assertEquals("87 %", e.field().batteryText)
+        e.run(20)
+        assertEquals(FieldKind.STRAP_LOST, e.field().kind)
+        assertEquals("unbekannt (zuletzt 87 %)", e.field().batteryText)
+    }
+
+    @Test fun `ein Gurt ohne Akkuwert zeigt unbekannt`() {
+        val silent = object : StrapAdapter {
+            override fun connect(nowMs: Long) = true
+            override fun read(nowMs: Long, originMs: Long) = emptyList<Packet>()
+        }
+        val e = EkgEngine(dir, { now }, { settings }, { silent }, { free }, { "Beispielgurt" })
+        e.rideState(Ride.RECORDING); e.run(15)
+        assertEquals("unbekannt", e.field().batteryText)
     }
 }

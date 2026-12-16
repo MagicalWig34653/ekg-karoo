@@ -57,7 +57,7 @@ object FieldView {
             warning != null -> null
             f.kind == FieldKind.STRAP_LOST -> "Verbinde neu · Lücken ${f.gapText}"
             f.kind == FieldKind.STOP_ARMED -> "Ohne zweites Tippen läuft sie weiter."
-            f.kind == FieldKind.STOPPED -> "Weiter in derselben Aufzeichnung."
+            // STOPPED: f.detail nennt die Restzeit
             f.kind == FieldKind.CHECKING -> "Gesichert wird schon."
             else -> f.detail
         })
@@ -65,6 +65,8 @@ object FieldView {
         val rows = big && recording && f.kind != FieldKind.STRAP_LOST || big && f.kind == FieldKind.STRAP_LOST
         show(R.id.saved_row, rows && warning == null)
         show(R.id.gaps_row, rows)
+        show(R.id.battery_row, rows)
+        text(R.id.battery, f.batteryText)
         val saved = f.savedText?.removePrefix("gesichert ")
         val written = saved?.startsWith("vor") == true
         text(R.id.saved, saved.takeIf { written }?.let { "$it ✓" })

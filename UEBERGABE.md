@@ -9,6 +9,8 @@ Stand 16.12.2026 (Auftrag f-6edaa6fb, Karte CDD3701B-CD27-4C4E-A16F-87B31774D47C
   Gurt/Kontakt, Aufzeichnungen/Detail/Löschen, USB-Export, Einstellungen, Vorschau, H10-Adapter.
 - E2E im Emulator hell und dunkel (6 Abläufe), Bilder in `docs/bilder`, Bögen in `docs/boegen`.
 - Anleitung `docs/anleitung-t1-t3.md`.
+- Nachforderung der Abnahme: Update-Erkennung (`Updates.kt`, `tools/manifest.sh`), Gurt-Akku im großen Feld,
+  MIT-BIH als zweite Beispielquelle, überall „Gurt“, Restzeit nach STOPP.
 
 ## Testen
 ```
@@ -21,11 +23,16 @@ Einmalig nötig (am 16.12. eingerichtet): Image `system-images;android-31;defaul
 (480×800, 300 dpi), `local.properties` mit `sdk.dir`, `gh auth login` für karoo-ext.
 `org.gradle.vfs.watch=false`: Unter hoher Last übersah Gradle sonst Änderungen und baute Altes.
 
+## Frage an Lino
+Updates brauchen eine Ablage, die ohne Anmeldung abrufbar ist (privates Repo reicht nicht). Bis zu seinem Ja ist
+nichts veröffentlicht und keine Adresse eingebaut.
+
 ## Nicht geprüft
+- Ob der Karoo selbst das Update über `MANIFEST_URL` anbietet und was er bei leerer Adresse tut.
 - Nichts am Karoo, nichts am Gurt. Im Emulator gibt es kein Karoo-System: Fahrtzustand, Rundentaste, Controller-Taste,
   Meldung und Antippen in der Fahrt-App sind erst mit T1 bis T3 (und T8) belegt.
 - Bluetooth-Suche mit echtem H10, H10-Adapter, Seite „Recht geben“: ohne Gerät nicht getestet.
 - Im Test vorgetäuscht: Gurt-Eintrag (B02), Bluetooth aus (B03), langsamer Export (B23).
 
 ## Offen (nicht Teil der DoD)
-Gurt-Akku im Feld, MIT-BIH als zweite Signalquelle, kleine Kurve je Marker (Kann), Zusammenfassung in der FIT-Datei.
+Kleine Kurve je Marker (Kann), Zusammenfassung in der FIT-Datei.

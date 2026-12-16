@@ -11,6 +11,7 @@ import android.os.StatFs
 import ekg.core.EcgSimulator
 import ekg.core.EkgEngine
 import ekg.core.MarkerSource
+import ekg.core.MitBihSource
 import ekg.core.Settings
 import ekg.core.SimulatedStrap
 import ekg.core.StartMode
@@ -29,11 +30,17 @@ class Prefs(context: Context) {
     var stopOnManualPause: Boolean
         get() = p.getBoolean("pause", false)
         set(v) { p.edit().putBoolean("pause", v).apply() }
-    /** Bluetooth-Adresse des H10, sonst null = Beispieldaten. */
+    /** Bluetooth-Adresse des H10; null = Beispieldaten vom Generator, [MITBIH] = Beispieldaten aus MIT-BIH. */
+    /** Adresse der manifest.json für die eigene Update-Prüfung; leer = nie ins Netz. */
+    var manifestUrl: String
+        get() = p.getString("manifest", null) ?: BuildConfig.MANIFEST_URL
+        set(v) { p.edit().putString("manifest", v).apply() }
     var strapAddress: String?
         get() = p.getString("strap", null)
         set(v) { p.edit().putString("strap", v).apply() }
 }
+
+const val MITBIH = "mitbih"
 
 class App : Application() {
     lateinit var prefs: Prefs
@@ -41,8 +48,8 @@ class App : Application() {
     lateinit var engine: EkgEngine
         private set
     val recordings: File get() = File(filesDir, "recordings")
-    val demo: Boolean get() = prefs.strapAddress == null
-    val strapName: String get() = if (demo) "Beispieldaten" else "Polar H10"
+    val demo: Boolean get() = prefs.strapAddress.let { it == null || it == MITBIH }
+    val strapName: String get() = when (prefs.strapAddress) { null -> "Beispieldaten"; MITBIH -> "Beispieldaten MIT-BIH"; else -> "Polar H10" }
 
     /** Nur für Tests im Emulator: anderes Beispielsignal (z. B. schlechter Kontakt). */
     @Volatile var demoNoiseUv = 15.0
@@ -53,6 +60,7 @@ class App : Application() {
     /** Nur für Tests: Gurte, die die Suche im Emulator „findet“ (Adresse zu Name). */
     @Volatile var testStraps: Map<String, String> = emptyMap()
 
+    val updates by lazy { Updates(this) }
     private var h10: H10Adapter? = null
     private var wake: PowerManager.WakeLock? = null
 
@@ -66,6 +74,7 @@ class App : Application() {
             { StatFs(filesDir.path).availableBytes },
             { strapName },
         )
+        updates.check()
         val lock = getSystemService(PowerManager::class.java).newWakeLock(PowerManager.PARTIAL_WAKE_LOCK, "ekg:aufzeichnung")
         lock.setReferenceCounted(false)
         wake = lock
@@ -82,14 +91,15 @@ class App : Application() {
 
     private fun adapter(): StrapAdapter {
         val address = prefs.strapAddress
-        if (address == null) {
+        if (demo) {
             h10?.close(); h10 = null
-            return SimulatedStrap(EcgSimulator(System.currentTimeMillis(), bpm = 72, noiseUv = demoNoiseUv), emptyList())
+            val source = if (address == MITBIH) MitBihSource() else EcgSimulator(System.currentTimeMillis(), bpm = 72, noiseUv = demoNoiseUv)
+            return SimulatedStrap(source, emptyList())
         }
         val old = h10
         if (old != null && old.address == address) return old
         old?.close()
-        return H10Adapter(this, address).also { h10 = it }
+        return H10Adapter(this, address!!).also { h10 = it }
     }
 
     fun act(action: String) {

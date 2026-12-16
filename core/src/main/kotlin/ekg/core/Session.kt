@@ -94,6 +94,9 @@ class RecordingSession(
     @Synchronized fun onRideEnd() = close()
     @Synchronized fun shutdown() = close()
 
+    @Synchronized fun resumeRemainingMs(): Long =
+        if (state == SessionState.STOPPED_RESUMABLE) maxOf(0, RESUME_WINDOW_MS - (clock() - stoppedAt)) else 0
+
     @Synchronized fun armedRemainingMs(): Long =
         if (state == SessionState.STOP_ARMED) maxOf(0, ARM_WINDOW_MS - (clock() - armedAt)) else 0
 

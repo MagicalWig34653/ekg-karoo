@@ -20,7 +20,11 @@ import android.os.Handler
 import android.os.Looper
 import android.os.StatFs
 import android.util.Log
+import android.text.InputType
+import android.view.inputmethod.EditorInfo
+import android.widget.EditText
 import android.widget.LinearLayout
+import android.widget.ProgressBar
 import android.widget.ScrollView
 import android.widget.Switch
 import android.widget.TextView
@@ -30,6 +34,7 @@ import ekg.core.ExportResult
 import ekg.core.Exporter
 import ekg.core.Format
 import ekg.core.MarkerSource
+import ekg.core.MitBihSource
 import ekg.core.RecordingState
 import ekg.core.RecordingSummary
 import ekg.core.StartMode
@@ -50,6 +55,8 @@ class MainActivity : Activity() {
     private var detailId: String? = null
     private var dialog: Dialog? = null
     private var live: (() -> Unit)? = null
+    private var scroller: ScrollView? = null
+    private var shown = ""
     private var previewUntil = 0L
     private val found = LinkedHashMap<String, String>() // Adresse -> Name
     private var scanUntil = 0L
@@ -81,12 +88,15 @@ class MainActivity : Activity() {
 
     override fun onResume() {
         super.onResume()
+        app.updates.onChange = { runOnUiThread { if (screen == "list" || screen == "settings") show() } }
+        app.updates.check()
         show()
         handler.post(ticker)
     }
 
     override fun onPause() {
         handler.removeCallbacks(ticker)
+        app.updates.onChange = null
         stopScan()
         super.onPause()
     }
@@ -110,10 +120,16 @@ class MainActivity : Activity() {
     /** Seite neu aufbauen: Inhalt oben scrollbar, unten die drei Reiter. */
     private fun show() {
         dialog?.dismiss(); dialog = null
+        // beim Neuzeichnen derselben Seite an der Stelle bleiben
+        val y = if (shown == screen) scroller?.scrollY ?: 0 else 0
+        shown = screen
         live = null
         val page = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL; setPadding(dp(10), dp(8), dp(10), dp(10)) }
         val root = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL; setBackgroundColor(getColor(R.color.bg)) }
-        root.addView(ScrollView(this).apply { addView(page) }, LinearLayout.LayoutParams(-1, 0, 1f))
+        page.isFocusableInTouchMode = true // sonst springt die Tastatur auf das Adressfeld
+        val scroll = ScrollView(this).apply { addView(page) }
+        scroller = scroll
+        root.addView(scroll, LinearLayout.LayoutParams(-1, 0, 1f))
         if (!app.prefs.noticeAccepted) {
             page.notice()
         } else {
@@ -129,12 +145,13 @@ class MainActivity : Activity() {
             if (screen != "preview") root.addView(tabs())
         }
         setContentView(root)
+        scroll.post { scroll.scrollTo(0, y) }
     }
 
     private fun tabs() = LinearLayout(this).apply {
         setBackgroundColor(getColor(R.color.card))
         val active = when (screen) { "sensor", "contact" -> "sensor"; "settings" -> "settings"; else -> "list" }
-        for ((key, label) in listOf("sensor" to "Sensor", "list" to "Aufzeichnungen", "settings" to "Einstellungen")) {
+        for ((key, label) in listOf("sensor" to "Gurt", "list" to "Aufzeichnungen", "settings" to "Einstellungen")) {
             addView(TextView(context).apply {
                 text = label
                 textSize = 12f
@@ -163,6 +180,13 @@ class MainActivity : Activity() {
 
     private fun LinearLayout.list() {
         text("Aufzeichnungen", 20f, bold = true)
+        app.updates.available?.let { r ->
+            card(R.drawable.card_warn) {
+                isClickable = true
+                setOnClickListener { open("settings") }
+                text("Neue Version ${r.version} verfügbar ›", 14f, R.color.warn, bold = true)
+            }
+        }
         val items = engine.store.list()
         val free = Format.bytes(StatFs(filesDir.path).availableBytes)
         if (items.isEmpty()) {
@@ -213,7 +237,7 @@ class MainActivity : Activity() {
         text("‹ Aufzeichnungen", 12f, R.color.muted).setOnClickListener { open("list") }
         card {
             pair("Dauer", duration(s))
-            pair("Sensor", s.strap ?: "unbekannt")
+            pair("Gurt", s.strap ?: "unbekannt")
             pair("Marker", s.markerCount.toString())
             pair("Lücken", if (d.gaps.isEmpty()) "keine" else "${d.gaps.size} (${Format.short(s.gapSeconds)})",
                 if (d.gaps.isEmpty()) R.color.text else R.color.warn)
@@ -258,7 +282,10 @@ class MainActivity : Activity() {
             .format(Instant.ofEpochMilli(s.startEpochMs)) + if (s.strap == "Polar H10") "_H10" else "_Beispiel"
         val out = File(Environment.getExternalStoragePublicDirectory(Environment.DIRECTORY_DOCUMENTS), "EKG")
         screen = "exporting"
-        page("Export läuft …") { text("Bitte warten, die App offen lassen.", 12f, R.color.muted) }
+        page("Export läuft …") {
+            addView(ProgressBar(context), LinearLayout.LayoutParams(dp(56), dp(56)).apply { topMargin = dp(12) })
+            text("Bitte warten, die App offen lassen.", 12f, R.color.muted, top = 8)
+        }
         thread {
             val result = runCatching {
                 Thread.sleep(app.exportDelayMs)
@@ -286,7 +313,8 @@ class MainActivity : Activity() {
             card {
                 text("Documents › EKG", 12f, R.color.muted)
                 for (f in files) {
-                    text(f.name, 13f, bold = true, top = 4)
+                    // Umbruch nur vor der Endung, nicht mitten in „ereignisse“
+                    text(f.name.replaceFirst(".", "\u200B."), 13f, bold = true, top = 4)
                     text(Format.bytes(f.length()), 11f, R.color.muted)
                 }
             }
@@ -360,9 +388,9 @@ class MainActivity : Activity() {
 
     @SuppressLint("MissingPermission")
     private fun LinearLayout.sensor() {
-        text("EKG-Sensor wählen", 20f, bold = true)
+        text("EKG-Gurt wählen", 20f, bold = true)
         if (engine.activeId != null) {
-            text("Während der Aufzeichnung bleibt der Sensor: ${app.strapName}.", top = 6)
+            text("Während der Aufzeichnung bleibt der Gurt: ${app.strapName}.", top = 6)
             return
         }
         val bt = bluetooth()
@@ -399,8 +427,10 @@ class MainActivity : Activity() {
         }
         card(if (app.demo) R.drawable.card_rec else R.drawable.card) {
             text("Beispieldaten", 15f, bold = true)
-            text("Nachgespieltes Signal zum Ausprobieren ohne Gurt. Kein echtes EKG.", 12f, R.color.muted)
+            text("Nachgespieltes Signal zum Ausprobieren ohne Gurt. Kein EKG von dir.", 12f, R.color.muted)
             button("Mit Beispieldaten prüfen", Button.SECONDARY) { choose(null) }
+            button("Mit Forschungs-EKG prüfen", Button.SECONDARY) { choose(MITBIH) }
+            text(MitBihSource.ATTRIBUTION, 10f, R.color.muted, top = 4)
         }
     }
 
@@ -445,7 +475,9 @@ class MainActivity : Activity() {
     // --- Einstellungen ---
 
     private fun LinearLayout.settings() {
-        text("Start der Aufzeichnung", 20f, bold = true)
+        text(NOT_MEDICAL, 11f, R.color.muted)
+        if (app.updates.available != null) version()
+        text("Start der Aufzeichnung", 20f, bold = true, top = 8)
         for ((mode, title, sub) in listOf(
             Triple(StartMode.WITH_RIDE, "Mit der Fahrt", "Empfohlen. Nichts zu vergessen."),
             Triple(StartMode.MANUAL, "Von Hand", "Start und Stopp im EKG-Feld."),
@@ -473,7 +505,43 @@ class MainActivity : Activity() {
             text("In den Karoo-Einstellungen eine Taste mit „EKG-Marker setzen“ belegen. Die Rundentaste markiert immer.", 12f, R.color.muted)
         }
         if (engine.activeId != null) text("Änderungen gelten ab der nächsten Aufzeichnung.", 12f, R.color.warn, top = 6)
-        text(NOT_MEDICAL, 11f, R.color.muted, top = 10, center = true)
+        if (app.updates.available == null) version()
+    }
+
+    // --- Version und Updates ---
+
+    private fun LinearLayout.version() {
+        val release = app.updates.available
+        card(if (release != null) R.drawable.card_warn else R.drawable.card) {
+            if (release != null) {
+                text("Neue Version ${release.version} verfügbar", 15f, R.color.warn, bold = true)
+                release.notes?.let { text(it, 12f, top = 2) }
+                // Der Karoo selbst kennt nur die beim Bauen eingebaute Adresse, nicht eine hier eingetippte
+                val how = if (app.prefs.manifestUrl == BuildConfig.MANIFEST_URL) "in der App-Verwaltung des Karoo aktualisieren"
+                    else "wie beim ersten Mal vom Rechner aus"
+                text("Installieren: $how. Die App nicht löschen: dabei gingen die Aufzeichnungen verloren.", 12f, R.color.muted, top = 4)
+            } else {
+                text("Version und Updates", 15f, bold = true)
+            }
+            text("Installiert: ${BuildConfig.VERSION_NAME}", 12f, R.color.muted, top = 4)
+            val url = EditText(context).apply {
+                setText(app.prefs.manifestUrl)
+                hint = "Adresse der manifest.json"
+                textSize = 12f
+                setSingleLine()
+                inputType = InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_VARIATION_URI
+                imeOptions = EditorInfo.IME_ACTION_DONE
+                setTextColor(getColor(R.color.text))
+                setHintTextColor(getColor(R.color.muted))
+            }
+            addView(url, gap(2))
+            app.updates.status()?.let { text(it, 12f, if (app.updates.error != null) R.color.warn else R.color.muted) }
+            button("Nach neuer Version suchen", Button.SECONDARY) {
+                app.prefs.manifestUrl = url.text.toString().trim()
+                app.updates.check(force = true)
+                show()
+            }
+        }
     }
 
     // --- Vorschau (10 s) ---

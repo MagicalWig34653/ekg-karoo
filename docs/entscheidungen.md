@@ -8,7 +8,7 @@ Grundlage: `~/Development/orchestrator/runtime/ekg-konzept/` (konzept-kurz.md gi
 | 9.12.2026 | Journal-Format v1: Kopf (19 Byte, CRC), Blöcke Typ/Länge/Nutzlast/CRC32; Werte i16 in µV; Lücke = Indexsprung, kein Füllwert | Konzept §4 „nie Werte erfinden“; Format steht in `Journal.kt` |
 | 9.12.2026 | Jeder Block: ein Schreibaufruf, danach `fsync`; Marker sofort, nicht erst mit dem Block | höchstens die letzten 5 s gehen bei Absturz verloren |
 | 9.12.2026 | Rettung schneidet hinter dem letzten heilen Block ab und schließt mit Grund RECOVERED; kaputte Stelle mitten in der Datei verwirft alles dahinter | Anhängen kennt keine Reparatur; Kopf kaputt → Fehler statt Raten |
-| 9.12.2026 | Simulator: eigener synthetischer Generator, deterministisch aus (Startwert, Index); MIT-BIH erst später mit Quellenangabe | Konzept §7; Tests brauchen reproduzierbare Folgen und Aussetzer ohne Folgefehler |
+| 9.12.2026 | Simulator: eigener synthetischer Generator, deterministisch aus (Startwert, Index); MIT-BIH erst später mit Quellenangabe (seit 16.12. dabei, siehe unten) | Konzept §7; Tests brauchen reproduzierbare Folgen und Aussetzer ohne Folgefehler |
 | 9.12.2026 | Absturztest mit echtem Kind-Prozess und `destroyForcibly` (SIGKILL), nicht nur abgeschnittene Dateien | Auftrag: Absturz mitten in der Aufzeichnung ergibt heile Datei |
 | 9.12.2026 | Auto-Pause hält nie an; `stopOnManualPause` ab Werk aus (im `Recorder`) | Konzept §2 |
 | 9.12.2026 | Build: Gradle 9.9.1 (lokal vorhanden), JDK 25 (Gradle-JDK), Ziel JVM 17 | Android-Modul braucht später 17 |
@@ -25,3 +25,7 @@ Grundlage: `~/Development/orchestrator/runtime/ekg-konzept/` (konzept-kurz.md gi
 | 16.12.2026 | H10 direkt über Android-BLE nach Polar-PMD-Doku, ohne Polar-SDK | kein weiteres Paket; am Gurt ungeprüft (H1, H4) |
 | 16.12.2026 | Rundentaste: jede Runde außer erkennbar automatischen (Strecke, Zeit, Ort …) ist ein Marker | Auslöser-Werte sind nicht dokumentiert; am Gerät prüfen (T8) |
 | 16.12.2026 | Kein CI: Tests laufen lokal (`:core:test`, `tools/e2e.sh`) | CI bräuchte ein Token-Secret für karoo-ext und einen Emulator |
+| 16.12.2026 | Update-Erkennung doppelt: `MANIFEST_URL` im Paket (nur wenn beim Bauen gesetzt) und eigene Prüfung in der App mit einstellbarer Adresse (höchstens alle 6 h, nur lesender Abruf). Installiert wird über den Karoo, die App lädt keine APK. Ab Werk keine Adresse | Lino 13.12. „Neu in Stufe 1“; Kommentar D4F18CC7: nichts veröffentlichen ohne Ja, Adresse einstellbar |
+| 16.12.2026 | Gurt-Akku über den Bluetooth-Standarddienst 0x180F (einmal je Verbindung); ohne Wert „unbekannt“, bei Funkverlust „unbekannt (zuletzt …)“; Beispieldaten melden feste 87 % | Konzept §2; nie Werte erfinden, Beispiel ist beschriftet; am H10 ungeprüft (H2) |
+| 16.12.2026 | MIT-BIH: 60-s-Ausschnitt von Aufnahme 100 liegt im Repo (ODC-By, `core/src/main/resources/ekg/QUELLE.md`) und ist als zweite Beispielquelle auf der Gurtseite wählbar | Auftrag „Simulator: eigener Generator, MIT-BIH mit Quellenangabe“ |
+| 16.12.2026 | Die Sache heißt überall „Gurt“, nicht „Sensor“ | ein Name je Ding (Abnahme f-6edaa6fb) |

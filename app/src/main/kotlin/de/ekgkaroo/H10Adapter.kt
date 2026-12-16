@@ -19,6 +19,10 @@ import java.util.UUID
 /** Polar H10 über PMD. Nach der Doku gebaut, am echten Gurt noch nicht geprüft (Tests H1 bis H4). */
 @SuppressLint("MissingPermission") // Rechte holt MainActivity vor der Gurtwahl; SecurityException wird gefangen
 class H10Adapter(private val context: Context, val address: String) : StrapAdapter {
+    private companion object {
+        val BATTERY_SERVICE: UUID = UUID.fromString("0000180f-0000-1000-8000-00805f9b34fb")
+        val BATTERY_LEVEL: UUID = UUID.fromString("00002a19-0000-1000-8000-00805f9b34fb")
+    }
     private val indexer = PacketIndexer(130)
     private var origin = -1L
     private var gatt: BluetoothGatt? = null
@@ -26,6 +30,8 @@ class H10Adapter(private val context: Context, val address: String) : StrapAdapt
     @Volatile private var streaming = false
     @Volatile private var lost = false
     private var startedAt = 0L
+    @Volatile override var batteryPercent: Int? = null
+        private set
 
     private val callback = object : BluetoothGattCallback() {
         override fun onConnectionStateChange(g: BluetoothGatt, status: Int, newState: Int) {
@@ -44,6 +50,13 @@ class H10Adapter(private val context: Context, val address: String) : StrapAdapt
                 c.value = PolarPmd.START_ECG
                 if (g.writeCharacteristic(c)) streaming = true else drop()
             }
+        }
+        // GATT erlaubt nur eine Operation zur Zeit: der Akku kommt nach dem Start-Befehl dran
+        override fun onCharacteristicWrite(g: BluetoothGatt, c: BluetoothGattCharacteristic, status: Int) = readBattery(g)
+        @Deprecated("Deprecated in Java")
+        @Suppress("DEPRECATION")
+        override fun onCharacteristicRead(g: BluetoothGatt, c: BluetoothGattCharacteristic, status: Int) {
+            if (c.uuid == BATTERY_LEVEL && status == BluetoothGatt.GATT_SUCCESS) batteryPercent = c.value?.firstOrNull()?.toInt()?.takeIf { it in 0..100 }
         }
         @Deprecated("Deprecated in Java")
         @Suppress("DEPRECATION")
@@ -64,6 +77,11 @@ class H10Adapter(private val context: Context, val address: String) : StrapAdapt
         g.setCharacteristicNotification(c, true)
         d.value = value
         if (!g.writeDescriptor(d)) drop()
+    }
+
+    private fun readBattery(g: BluetoothGatt) {
+        val c = g.getService(BATTERY_SERVICE)?.getCharacteristic(BATTERY_LEVEL) ?: return
+        g.readCharacteristic(c)
     }
 
     private fun drop() { lost = true; streaming = false }

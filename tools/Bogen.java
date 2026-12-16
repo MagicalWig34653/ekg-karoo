@@ -15,16 +15,19 @@ public class Bogen {
     static final String[][] BOEGEN = {
         {"1-feld-fahrt", "B08", "B09", "B10", "B12", "B13"},
         {"2-feld-gross-und-stoerungen", "B14", "B15", "B11-feld-gurt-weg-", "B16", "B17-feld-speicher-knapp-"},
-        {"3-einrichtung", "B01", "B02", "B03", "B04", "B05", "B06", "B07"},
-        {"4-liste-und-export", "B18", "B19", "B20", "B21", "B22", "B23", "B24", "B25"},
+        {"3-einrichtung", "B01", "B02", "B03", "B04", "B05", "B06", "B07", "B31", "B32"},
+        {"4-liste-und-export", "B18", "B19", "B20", "B21", "B22", "B23", "B24", "B25", "B26", "B27"},
+        {"5-updates", "B28", "B29", "B30", "B33", "B34"},
     };
     static {
-        String[] t = {"B01", "Erster Start: Hinweis", "B02", "Sensor waehlen (Gurt-Eintrag im Test vorgetaeuscht)",
-            "B03", "Bluetooth aus (im Test vorgetaeuscht)", "B04", "Kein Gurt gefunden", "B05", "Kontakt gut", "B06", "Kontakt schlecht",
-            "B07", "Einstellungen", "B08", "Feld: aus", "B09", "Feld: erste 10 Sekunden", "B10", "Feld: laeuft", "B11", "Feld: Gurt weg",
-            "B12", "Feld: einmal STOPP getippt", "B13", "Feld: gestoppt", "B14", "Feld gross: laeuft", "B15", "Feld: Auto-Pause",
+        String[] t = {"B01", "Erster Start: Hinweis", "B02", "Gurt wählen (Gurt-Eintrag im Test vorgetäuscht)",
+            "B03", "Bluetooth aus (im Test vorgetäuscht)", "B04", "Kein Gurt gefunden", "B05", "Kontakt gut", "B06", "Kontakt schlecht",
+            "B07", "Einstellungen", "B08", "Feld: aus", "B09", "Feld: erste 10 Sekunden", "B10", "Feld: läuft", "B11", "Feld: Gurt weg",
+            "B12", "Feld: einmal STOPP getippt", "B13", "Feld: gestoppt", "B14", "Feld groß: läuft", "B15", "Feld: Auto-Pause",
             "B16", "Feld: Kontakt schlecht", "B17", "Feld: Speicher knapp", "B18", "Vorschau 10 s", "B19", "Liste", "B20", "Liste leer",
-            "B21", "Detail", "B22", "Loeschen: Rueckfrage", "B23", "Export laeuft", "B24", "Export fertig", "B25", "Export gescheitert"};
+            "B21", "Detail", "B22", "Löschen: Rückfrage", "B23", "Export läuft", "B24", "Export fertig", "B25", "Export gescheitert", "B26", "Liste: exportiert", "B27", "Löschfrage: schon exportiert",
+            "B28", "Version: keine Adresse", "B29", "Neue Version gefunden", "B30", "Liste: neue Version", "B31", "Kontakt mit MIT-BIH",
+            "B32", "Gurtseite: Beispielquellen", "B33", "Version aktuell", "B34", "Adresse nicht erreichbar"};
         for (int i = 0; i < t.length; i += 2) TITEL.put(t[i], t[i + 1]);
     }
 
@@ -58,7 +61,7 @@ public class Bogen {
                 String name = hell.get(i).getName();
                 g.setColor(Color.WHITE);
                 g.drawString(name.substring(0, 3) + "  " + TITEL.getOrDefault(name.substring(0, 3), "")
-                    + (name.contains("-klein-hell") ? " (klein)" : name.contains("-gross-hell") && name.startsWith("B17") ? " (gross)" : "")
+                    + (name.contains("-klein-hell") ? " (klein)" : name.contains("-gross-hell") && name.startsWith("B17") ? " (groß)" : "")
                     + "   hell | dunkel", x, y + 18);
                 g.drawImage(rows.get(i)[0], x, y + head, null);
                 g.drawImage(rows.get(i)[1], x + w + gap, y + head, null);

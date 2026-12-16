@@ -25,7 +25,9 @@ import org.junit.Test
 import org.junit.runner.RunWith
 import org.junit.runners.MethodSorters
 import java.io.File
+import java.net.ServerSocket
 import java.security.MessageDigest
+import kotlin.concurrent.thread
 import kotlin.test.assertEquals
 import kotlin.test.assertTrue
 
@@ -57,6 +59,8 @@ class E2eTest {
         app.exportDelayMs = 0
         app.testStraps = emptyMap()
         app.testBluetoothOff = false
+        app.prefs.manifestUrl = ""
+        app.updates.check()
         app.engine.applySettings()
     }
 
@@ -119,22 +123,27 @@ class E2eTest {
         app.prefs.noticeAccepted = false
         val a = start("list")
         see("Kein Medizinprodukt"); shot("B01-hinweis")
-        tap("Verstanden"); see("EKG-Sensor wählen")
+        tap("Verstanden"); see("EKG-Gurt wählen")
         shell("pm grant ${app.packageName} android.permission.BLUETOOTH_SCAN")
         shell("pm grant ${app.packageName} android.permission.BLUETOOTH_CONNECT")
         app.testBluetoothOff = true
-        tap("Sensor"); see("Bluetooth ist aus"); shot("B03-bluetooth-aus")
+        tap("Gurt"); see("Bluetooth ist aus"); shot("B03-bluetooth-aus")
         app.testBluetoothOff = false
-        tap("Aufzeichnungen"); tap("Sensor")
+        tap("Aufzeichnungen"); tap("Gurt")
         await("kein Gurt", 30_000) { nodes("Kein Gurt gefunden").any { it.isVisibleToUser } }
         shot("B04-kein-gurt")
         app.testStraps = mapOf("00:11:22:33:44:55" to "Polar H10 7A3F2B21")
-        tap("Aufzeichnungen"); tap("Sensor"); see("Polar H10 7A3F2B21"); shot("B02-gurt-waehlen")
+        tap("Aufzeichnungen"); tap("Gurt"); see("Polar H10 7A3F2B21"); shot("B02-gurt-waehlen")
         app.testStraps = emptyMap()
-        tap("Aufzeichnungen"); tap("Sensor"); tap("Mit Beispieldaten prüfen")
+        tap("Aufzeichnungen"); tap("Gurt"); tap("Mit Beispieldaten prüfen")
         see("Herzschläge erkannt"); shot("B05-kontakt-gut")
         app.demoNoiseUv = 600.0
         tap("Noch einmal prüfen"); see("Schlecht"); shot("B06-kontakt-schlecht")
+        app.demoNoiseUv = 15.0
+        tap("Gurt"); tap("Mit Forschungs-EKG prüfen")
+        see("Beispieldaten MIT-BIH"); see("Herzschläge erkannt"); shot("B31-kontakt-mitbih")
+        assertEquals(MITBIH, app.prefs.strapAddress)
+        tap("Gurt"); see("ODC-By"); scrollDown(); shot("B32-gurt-beispielquellen")
         assertEquals(emptyList(), app.engine.store.list(), "beim Prüfen wird nichts aufgezeichnet")
         finish(a)
     }
@@ -258,7 +267,7 @@ class E2eTest {
     @Test fun f_listeDetailExportLoeschen() {
         var a = start("list")
         see("Noch keine Aufzeichnung"); see("Gurt wählen"); shot("B20-liste-leer")
-        tap("Gurt wählen"); see("EKG-Sensor wählen")
+        tap("Gurt wählen"); see("EKG-Gurt wählen")
         finish(a)
 
         val now = System.currentTimeMillis()
@@ -294,15 +303,62 @@ class E2eTest {
         assertTrue(File(edf, "x").mkdirs())
         app.exportDelayMs = 0
         tap("Fertig")
+        await("als exportiert markiert") { nodes("✓ komplett · exportiert").isNotEmpty() }
+        shot("B26-liste-exportiert")
         tap("✓ komplett"); tap("Per USB exportieren")
         see("Export gescheitert"); shot("B25-export-fehler")
         edf.deleteRecursively()
 
         tap("Zurück")
-        tap("Aufzeichnung löschen …"); see("Schon exportiert")
+        tap("Aufzeichnung löschen …"); see("Schon exportiert"); shot("B27-loeschen-exportiert")
         tap("Aufzeichnung löschen")
         see("2 Stück")
         assertTrue(app.engine.store.list().none { it.id == newest.id })
+        finish(a)
+    }
+
+    private fun scrollDown() {
+        fun find(n: AccessibilityNodeInfo?): AccessibilityNodeInfo? = when {
+            n == null -> null
+            n.isScrollable -> n
+            else -> (0 until n.childCount).firstNotNullOfOrNull { find(n.getChild(it)) }
+        }
+        find(instr.uiAutomation.rootInActiveWindow)?.performAction(AccessibilityNodeInfo.ACTION_SCROLL_FORWARD)
+        instr.waitForIdleSync()
+    }
+
+    /** Echter HTTP-Abruf gegen einen Server im Testprozess: ohne Adresse, neue Version, aktuell, nicht erreichbar. */
+    @Test fun g_updates() {
+        var code = 3
+        val server = ServerSocket(0)
+        thread(isDaemon = true) {
+            while (!server.isClosed) runCatching {
+                server.accept().use { c ->
+                    val input = c.getInputStream().bufferedReader()
+                    while (!input.readLine().isNullOrEmpty()) Unit
+                    val body = """{"label":"EKG","packageName":"de.ekgkaroo","latestApkUrl":"http://127.0.0.1/ekg.apk",
+                        "latestVersion":"0.$code","latestVersionCode":$code,"releaseNotes":"Beispiel-Hinweis aus dem Test."}"""
+                        .toByteArray()
+                    c.getOutputStream().write("HTTP/1.1 200 OK\r\nContent-Length: ${body.size}\r\nConnection: close\r\n\r\n".toByteArray() + body)
+                }
+            }
+        }
+        val url = "http://127.0.0.1:${server.localPort}/manifest.json"
+
+        var a = start("settings")
+        see("Keine Adresse eingetragen"); scrollDown(); shot("B28-version-ohne-adresse")
+        finish(a)
+
+        app.prefs.manifestUrl = url
+        a = start("list") // die App sucht selbst, ohne Tippen
+        see("Neue Version 0.3 verfügbar"); shot("B30-liste-update")
+        tap("Neue Version 0.3 verfügbar"); see("Installiert: 0.2"); shot("B29-update-verfuegbar")
+        code = 2
+        scrollDown(); tap("Nach neuer Version suchen")
+        see("neueste Version"); scrollDown(); shot("B33-version-aktuell")
+        server.close()
+        tap("Nach neuer Version suchen")
+        see("nicht erreichbar"); scrollDown(); shot("B34-version-nicht-erreichbar")
         finish(a)
     }
 }

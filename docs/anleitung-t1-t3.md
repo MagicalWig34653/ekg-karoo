@@ -18,14 +18,31 @@ Dauer: etwa 20 Minuten. Du brauchst: Karoo 3, USB-C-Datenkabel, den Mac, an dem 
    ~/Library/Android/sdk/platform-tools/adb devices
    ~/Library/Android/sdk/platform-tools/adb install -r app/build/outputs/apk/debug/app-debug.apk
    ```
-   Spätere Versionen vom selben Mac installieren, sonst lehnt der Karoo das Update ab (anderer Schlüssel).
+   Spätere Versionen vom selben Mac bauen, sonst lehnt der Karoo das Update ab (anderer Schlüssel).
+
+**Bekanntes Risiko dieser Erstinstallation:** Laut Hammerhead-Forum kann die Update-Erkennung des Karoo klemmen,
+wenn die erste Installation per `adb` kam (am Gerät noch nicht geprüft). Besser wäre die Erstinstallation über einen
+Download-Link. Dafür müssten APK und `manifest.json` ohne Anmeldung abrufbar sein, also veröffentlicht: das passiert
+nur mit deinem Ja, bisher liegt nichts öffentlich. Wenn du jetzt per `adb` installierst und später auf den Link
+wechselst: **erst alle Aufzeichnungen exportieren**, dann App löschen und über den Link neu installieren. Beim Löschen
+der App gehen die Aufzeichnungen auf dem Karoo verloren.
+
+## Updates (sobald es eine Ablage gibt)
+
+| Weg | Stand |
+|---|---|
+| Die App sucht selbst: Einstellungen › Version und Updates › Adresse der `manifest.json` eintragen | gebaut; meldet „Neue Version … verfügbar“ in der Liste und in den Einstellungen |
+| Der Karoo sucht selbst (`MANIFEST_URL` im Paket): beim Bauen `-Pekg.manifestUrl=https://…/manifest.json` | vorbereitet, am Gerät nicht geprüft |
+| Dateien für die Ablage erzeugen: `tools/manifest.sh https://…` (legt `build/release/` an, lädt nichts hoch) | gebaut |
+
+Ohne eingetragene Adresse geht die App nie ins Netz.
 
 ## T1: Lässt sich die Erweiterung installieren?
 
 | Schritt | Erwartet |
 |---|---|
 | `adb install` | „Success“ |
-| App „EKG“ am Karoo öffnen | Hinweis „Kein Medizinprodukt“, nach „Verstanden“ die Gurtwahl |
+| App „EKG“ am Karoo öffnen | Hinweis „Kein Medizinprodukt“, nach „Verstanden“ „EKG-Gurt wählen“ |
 | „Mit Beispieldaten prüfen“ | Kurve, nach etwa 10 s „Gut“ und „Herzschläge erkannt: etwa 12 in 10 s“ |
 | Profil bearbeiten › Fahrtseite › Feld hinzufügen | „EKG“ steht zur Auswahl |
 

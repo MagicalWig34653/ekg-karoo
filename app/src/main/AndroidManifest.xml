@@ -7,6 +7,9 @@
     <uses-permission android:name="android.permission.BLUETOOTH_CONNECT" />
     <uses-permission android:name="android.permission.WAKE_LOCK" />
 
+    <!-- nur für die Update-Prüfung: ein Abruf der eingestellten manifest.json, nichts wird gesendet -->
+    <uses-permission android:name="android.permission.INTERNET" />
+
     <!-- allowBackup=false: Gesundheitsdaten verlassen das Gerät nicht über eine Sicherung -->
     <application
         android:name=".App"
@@ -15,6 +18,7 @@
         android:icon="@drawable/ic_ekg"
         android:label="EKG"
         android:theme="@style/Theme.Ekg">
+        <meta-data android:name="io.hammerhead.karooext.MANIFEST_URL" android:value="${manifestUrl}" />
         <activity android:name=".MainActivity" android:exported="true" android:launchMode="singleTop"
             android:configChanges="orientation|screenSize">
             <intent-filter>

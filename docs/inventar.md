@@ -1,16 +1,17 @@
-# Inventar Stufe 1 (f-6edaa6fb), Stand ca06439
+# Inventar Stufe 1 (f-6edaa6fb), Stand nach Nachforderung 16.12.
 
-Bilder aus der echten App im Emulator (Android 12, 480×800). Je Bogen hell links, dunkel rechts.
+Bilder aus der echten App im Emulator (Android 12, 480×800). Je Bogen hell links, dunkel rechts. Alle Bögen sind neu
+und ersetzen die früheren Anhänge 99C67045, 70C09086, 3EC836FB, 6E760BC8 und 6993C02C.
 
 | Zustand | Bild | Anhang |
 |---|---|---|
-| Feld klein: aus, Kontaktprüfung, läuft, STOPP einmal, gestoppt (B08–B13). Hier prüfen: alles auf einen Blick, Tasten ganz sichtbar | /Users/linolaske/Development/ekg-karoo/docs/boegen/1-feld-fahrt.png | Brain |
-| Feld groß: läuft, Auto-Pause; Störungen Gurt weg, Kontakt schlecht, Speicher knapp (B11, B14–B17). Hier prüfen: Ist klar, dass weiter aufgezeichnet wird? | /Users/linolaske/Development/ekg-karoo/docs/boegen/2-feld-gross-und-stoerungen.png | Brain |
-| Hinweis, Gurtwahl, Bluetooth aus, kein Gurt, Kontakt gut/schlecht, Einstellungen (B01–B07). Hier prüfen: Weiß man den nächsten Schritt? | /Users/linolaske/Development/ekg-karoo/docs/boegen/3-einrichtung.png | Brain |
-| Erfolg nach der Hauptaktion: Export fertig, dazu Vorschau, Liste, leer, Detail, Löschfrage, Export läuft/gescheitert (B18–B25). Hier prüfen: Export und Löschen verständlich? | /Users/linolaske/Development/ekg-karoo/docs/boegen/4-liste-und-export.png | Brain |
-| Export fertig (Einzelbild) | /Users/linolaske/Development/ekg-karoo/docs/bilder/B24-export-fertig-hell.png | Brain |
+| Hier prüfen: Neue Version wird erkannt (B28–B30, B33, B34: keine Adresse, gefunden, Liste, aktuell, nicht erreichbar) | /Users/linolaske/Development/ekg-karoo/docs/boegen/5-updates.png | Brain |
+| Hier prüfen: Gurt-Akku im großen Feld (B14), auch bei Gurt weg (B11) | /Users/linolaske/Development/ekg-karoo/docs/boegen/2-feld-gross-und-stoerungen.png | Brain |
+| Hier prüfen: gestoppt nennt die Restzeit für „Weiter aufzeichnen“ (B13; Feld klein B08–B13) | /Users/linolaske/Development/ekg-karoo/docs/boegen/1-feld-fahrt.png | Brain |
+| Hier prüfen: überall „Gurt“, Forschungs-EKG mit Quellenangabe (B31, B32; Einrichtung B01–B07) | /Users/linolaske/Development/ekg-karoo/docs/boegen/3-einrichtung.png | Brain |
+| Hier prüfen: Erfolg nach der Hauptaktion (Export fertig, B24), „exportiert“ in Liste und Löschfrage (B26, B27; B18–B27) | /Users/linolaske/Development/ekg-karoo/docs/boegen/4-liste-und-export.png | Brain |
 
 | Kriterium | Beleg |
 |---|---|
-| 1 | Commits 57decf3 und ca06439 auf origin/main: `tools/e2e.sh` im Emulator je 6/6 OK hell und dunkel, `:core` 83 Tests, 0 Fehler |
-| 2 | docs/bilder (25 Zustände + Varianten, hell und dunkel), docs/boegen, docs/anleitung-t1-t3.md im Repo (ca06439); Anhängen an Karte CDD3701B durch das Brain (keine Todolino-Anmeldung) |
+| 1 | `:core` 91 Tests, 0 Fehler; `tools/e2e.sh hell dunkel` im Emulator je 7/7 OK; Commit auf origin/main |
+| 2 | docs/bilder (hell und dunkel), docs/boegen (5 Bögen), docs/anleitung-t1-t3.md im Repo; Anhängen an Karte CDD3701B durch das Brain (keine Todolino-Anmeldung) |

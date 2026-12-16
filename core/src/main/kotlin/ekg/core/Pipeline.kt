@@ -11,12 +11,15 @@ class Packet(val firstIndex: Long, val values: ShortArray)
  */
 interface StrapAdapter {
     fun connect(nowMs: Long): Boolean
+    /** Gurt-Akku in Prozent, null solange der Gurt keinen gemeldet hat. */
+    val batteryPercent: Int? get() = null
     /** Neue Pakete seit dem letzten Aufruf; wirft [StrapDisconnected]. */
     fun read(nowMs: Long, originMs: Long): List<Packet>
 }
 
 /** Simulator als Gurt; `outagesMs` sind Funkaussetzer in ms seit Beginn der Aufzeichnung. */
-class SimulatedStrap(private val sim: EcgSimulator, private val outagesMs: List<LongRange>) : StrapAdapter {
+class SimulatedStrap(private val sim: SampleSource, private val outagesMs: List<LongRange>) : StrapAdapter {
+    override val batteryPercent = 87 // Beispielwert, überall als Beispiel beschriftet
     private var origin = 0L
     private fun inOutage(rel: Long) = outagesMs.any { rel in it }
     private fun idx(relMs: Long) = relMs * sim.sampleRateHz / 1000

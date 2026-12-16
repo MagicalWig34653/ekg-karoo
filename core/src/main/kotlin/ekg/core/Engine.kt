@@ -20,6 +20,7 @@ data class Field(
     val savedText: String? = null,
     val gapText: String = "keine",
     val markerText: String = "0 Marker",
+    val batteryText: String = "unbekannt",
     val storageWarning: String? = null,
     val actions: List<FieldAction> = emptyList(),
 )
@@ -55,6 +56,8 @@ class EkgEngine(
 ) {
     val store = RecordingStore(dir)
     private lateinit var session: RecordingSession
+    private lateinit var strapAdapter: StrapAdapter
+    private var lastBattery: Int? = null
     private lateinit var pipeline: StrapPipeline
     private val storage = StorageMonitor(freeBytes, sampleRateHz = sampleRateHz)
     private var ride = Ride.IDLE
@@ -87,7 +90,10 @@ class EkgEngine(
 
     private fun newPipeline() {
         recentCount = 0
-        pipeline = StrapPipeline(adapter(), session, sampleRateHz, onSamples = ::remember, clock = clock)
+        val next = adapter()
+        if (!::strapAdapter.isInitialized || next !== strapAdapter) lastBattery = null
+        strapAdapter = next
+        pipeline = StrapPipeline(next, session, sampleRateHz, onSamples = ::remember, clock = clock)
     }
 
     private fun remember(v: ShortArray) {
@@ -144,6 +150,7 @@ class EkgEngine(
 
     @Synchronized fun tick() {
         pipeline.tick()
+        strapAdapter.batteryPercent?.let { lastBattery = it }
         if (session.state == SessionState.CLOSED) reset() // 5 Minuten „Weiter aufzeichnen“ abgelaufen
         if (session.savedSamples != savedSeen) { savedSeen = session.savedSamples; savedAt = clock() }
     }
@@ -186,15 +193,24 @@ class EkgEngine(
         }
         val saved = if (savedSeen > 0) "gesichert vor ${(clock() - savedAt) / 1000} s" else "gesichert wird schon"
         val title = "REC ${Format.duration(elapsed())}"
+        strapAdapter.batteryPercent?.let { lastBattery = it }
+        // bei Funkverlust nie den alten Wert als aktuell zeigen
+        val battery = when {
+            lastBattery == null -> "unbekannt"
+            silent > 0 -> "unbekannt (zuletzt $lastBattery %)"
+            else -> "$lastBattery %"
+        }
         val running = listOf(FieldAction.STOP, FieldAction.MARKER)
         val base = Field(FieldKind.RUNNING, title, "", contact = pipeline.contact.state(), savedText = saved,
-            gapText = gapText, markerText = markerText, storageWarning = warning, actions = running)
+            gapText = gapText, markerText = markerText, storageWarning = warning, batteryText = battery, actions = running)
 
         return when {
             session.state == SessionState.STOPPED_RESUMABLE -> base.copy(
                 kind = FieldKind.STOPPED, title = "EKG gestoppt",
                 headline = "${Format.duration(stats.durationSec)} gespeichert",
-                detail = "Weiter in derselben Aufzeichnung, Pause wird markiert.",
+                detail = ((session.resumeRemainingMs() + 999) / 1000).let {
+                    "Noch %d:%02d min: gleiche Aufzeichnung.".format(it / 60, it % 60)
+                },
                 contact = null, actions = listOf(FieldAction.RESUME),
             )
             session.state == SessionState.STOP_ARMED -> base.copy(
@@ -208,7 +224,8 @@ class EkgEngine(
             )
             silent > 0 && pipeline.contact.state() != ContactState.CHECKING -> base.copy(
                 kind = FieldKind.STRAP_LOST, title = "REC läuft weiter",
-                headline = "Kein Signal vom Gurt seit ${Format.short(silent.toDouble())}.",
+                headline = "Kein Signal vom Gurt, schon " +
+                    (if (silent < 60) "$silent s." else "${Format.short(silent.toDouble())} min."),
                 detail = "Neu verbinden: Versuch ${maxOf(1, pipeline.reconnectAttempts)}. " +
                     "In dieser Zeit geht EKG verloren, der Gurt speichert nichts.",
                 contact = null,

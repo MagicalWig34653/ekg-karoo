@@ -15,7 +15,7 @@ import kotlin.math.sin
  */
 class EcgSimulator(
     private val seed: Long,
-    val sampleRateHz: Int = 130,
+    override val sampleRateHz: Int = 130,
     private val bpm: Int = 60,
     private val noiseUv: Double = 15.0,
     private val bpmVariation: Double = 0.04,
@@ -80,7 +80,7 @@ class EcgSimulator(
     }
 
     /** Funkaussetzer: [count] Werte gehen verloren (werden nicht geliefert). */
-    fun skip(count: Int) {
+    override fun skip(count: Int) {
         position += count
     }
 }
@@ -88,5 +88,7 @@ class EcgSimulator(
 /** Quelle für Gurt-Daten; später ersetzt der H10-Adapter den Simulator. */
 interface SampleSource {
     val position: Long
+    val sampleRateHz: Int
     fun next(count: Int): ShortArray
+    fun skip(count: Int)
 }
