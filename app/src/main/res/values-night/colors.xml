@@ -1,0 +1,14 @@
+<resources>
+    <color name="bg">#000000</color>
+    <color name="card">#171B20</color>
+    <color name="text">#F2F4F7</color>
+    <color name="muted">#AAB4BF</color>
+    <color name="line">#3A424C</color>
+    <color name="primary">#4C9BFF</color>
+    <color name="on_primary">#001B3A</color>
+    <color name="secondary">#2A3038</color>
+    <color name="good">#4CD38A</color>
+    <color name="warn">#FFB84D</color>
+    <color name="danger">#FF7B72</color>
+    <color name="off">#4A535E</color>
+</resources>

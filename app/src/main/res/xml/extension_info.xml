@@ -1,0 +1,6 @@
+<?xml version="1.0" encoding="utf-8"?>
+<ExtensionInfo displayName="@string/app_name" icon="@drawable/ic_ekg" id="ekg" scansDevices="false">
+    <DataType typeId="ekg" displayName="@string/field_name" description="@string/field_description"
+        graphical="true" icon="@drawable/ic_ekg" />
+    <BonusAction actionId="marker" displayName="@string/action_marker" />
+</ExtensionInfo>
