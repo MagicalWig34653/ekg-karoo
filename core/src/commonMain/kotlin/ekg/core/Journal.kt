@@ -1,10 +1,5 @@
 package ekg.core
 
-import java.io.File
-import java.io.RandomAccessFile
-import java.nio.ByteBuffer
-import java.util.zip.CRC32
-
 enum class MarkerSource(val code: Int) {
     LAP_BUTTON(1), FIELD_TAP(2), CONTROLLER_BUTTON(3);
     companion object { fun of(c: Int) = entries.firstOrNull { it.code == c } }
@@ -41,20 +36,20 @@ object JournalFormat {
     const val T_END = 255
     const val MAX_PAYLOAD = 1 shl 24
 
-    fun crc(b: ByteArray, off: Int, len: Int): Int = CRC32().also { it.update(b, off, len) }.value.toInt()
+    fun crc(b: ByteArray, off: Int, len: Int): Int = Crc32.of(b, off, len)
 
     fun header(rate: Int, startMs: Long): ByteArray {
-        val bb = ByteBuffer.allocate(HEADER_SIZE)
-        bb.put(MAGIC).put(VERSION.toByte()).putShort(rate.toShort()).putLong(startMs)
-        bb.putInt(crc(bb.array(), 0, HEADER_SIZE - 4))
-        return bb.array()
+        val bb = ByteWriter(HEADER_SIZE)
+        bb.put(MAGIC); bb.put(VERSION); bb.putShort(rate); bb.putLong(startMs)
+        bb.putInt(crc(bb.bytes, 0, HEADER_SIZE - 4))
+        return bb.bytes
     }
 
     fun block(type: Int, payload: ByteArray): ByteArray {
-        val bb = ByteBuffer.allocate(1 + 4 + payload.size + 4)
-        bb.put(type.toByte()).putInt(payload.size).put(payload)
-        bb.putInt(crc(bb.array(), 0, bb.position()))
-        return bb.array()
+        val bb = ByteWriter(1 + 4 + payload.size + 4)
+        bb.put(type); bb.putInt(payload.size); bb.put(payload)
+        bb.putInt(crc(bb.bytes, 0, bb.position))
+        return bb.bytes
     }
 }
 
@@ -65,51 +60,52 @@ interface JournalSink {
     fun close(reason: CloseReason)
 }
 
-class JournalWriter private constructor(private val raf: RandomAccessFile) : JournalSink {
+class JournalWriter private constructor(private val raf: AppendFile) : JournalSink {
     private var closed = false
 
     companion object {
-        fun create(file: File, sampleRateHz: Int, startEpochMs: Long): JournalWriter {
+        fun create(file: PlatformFile, sampleRateHz: Int, startEpochMs: Long): JournalWriter {
             require(sampleRateHz in 1..65535)
-            val raf = RandomAccessFile(file, "rw")
-            raf.setLength(0)
+            val raf = AppendFile(file)
+            raf.truncate(0)
             val w = JournalWriter(raf)
             w.write(JournalFormat.header(sampleRateHz, startEpochMs))
             return w
         }
 
         /** Hängt an eine bestehende, bereits gerettete oder offene Datei an (Ende steht danach hinter dem Anfang). */
-        internal fun openAtEnd(file: File): JournalWriter {
-            val raf = RandomAccessFile(file, "rw")
-            raf.seek(raf.length())
+        internal fun openAtEnd(file: PlatformFile): JournalWriter {
+            val raf = AppendFile(file)
+            raf.seekEnd()
             return JournalWriter(raf)
         }
     }
 
     /** Ein Block wird mit einem einzigen Schreibaufruf geschrieben und danach auf den Speicher gezwungen. */
-    @Synchronized private fun write(bytes: ByteArray) {
+    private fun write(bytes: ByteArray) = locked(this) {
         check(!closed) { "Journal geschlossen" }
         raf.write(bytes)
-        raf.fd.sync()
     }
 
     override fun appendSamples(firstIndex: Long, values: ShortArray) {
-        val bb = ByteBuffer.allocate(8 + values.size * 2)
+        val bb = ByteWriter(8 + values.size * 2)
         bb.putLong(firstIndex)
-        values.forEach { bb.putShort(it) }
-        write(JournalFormat.block(JournalFormat.T_SAMPLES, bb.array()))
+        values.forEach { bb.putShort(it.toInt()) }
+        write(JournalFormat.block(JournalFormat.T_SAMPLES, bb.bytes))
     }
 
     override fun appendMarker(sampleIndex: Long, source: MarkerSource) {
-        val bb = ByteBuffer.allocate(9).putLong(sampleIndex).put(source.code.toByte())
-        write(JournalFormat.block(JournalFormat.T_MARKER, bb.array()))
+        val bb = ByteWriter(9)
+        bb.putLong(sampleIndex); bb.put(source.code)
+        write(JournalFormat.block(JournalFormat.T_MARKER, bb.bytes))
     }
 
-    @Synchronized override fun close(reason: CloseReason) {
-        if (closed) return
-        write(JournalFormat.block(JournalFormat.T_END, byteArrayOf(reason.code.toByte())))
-        closed = true
-        raf.close()
+    override fun close(reason: CloseReason) = locked(this) {
+        if (!closed) {
+            write(JournalFormat.block(JournalFormat.T_END, byteArrayOf(reason.code.toByte())))
+            closed = true
+            raf.close()
+        }
     }
 }
 
@@ -129,17 +125,16 @@ class JournalContents(
 }
 
 object JournalReader {
-    fun read(file: File): JournalContents {
-        val b = file.readBytes()
+    @Throws(JournalException::class, IOException::class)
+    fun read(file: PlatformFile): JournalContents {
+        val b = file.readAll()
         if (b.size < JournalFormat.HEADER_SIZE) throw JournalException("Kopf unvollständig")
-        val hb = ByteBuffer.wrap(b, 0, JournalFormat.HEADER_SIZE)
-        val magic = ByteArray(4).also { hb.get(it) }
-        if (!magic.contentEquals(JournalFormat.MAGIC)) throw JournalException("keine EKG-Journal-Datei")
-        val version = hb.get().toInt()
+        if (!b.copyOfRange(0, 4).contentEquals(JournalFormat.MAGIC)) throw JournalException("keine EKG-Journal-Datei")
+        val version = b[4].toInt()
         if (version != JournalFormat.VERSION) throw JournalException("Version $version unbekannt")
-        val rate = hb.short.toInt() and 0xFFFF
-        val start = hb.long
-        if (hb.int != JournalFormat.crc(b, 0, JournalFormat.HEADER_SIZE - 4)) throw JournalException("Kopf beschädigt")
+        val rate = b.shortAt(5).toInt() and 0xFFFF
+        val start = b.longAt(7)
+        if (b.intAt(15) != JournalFormat.crc(b, 0, JournalFormat.HEADER_SIZE - 4)) throw JournalException("Kopf beschädigt")
 
         val samples = ArrayList<SampleBlock>()
         val markers = ArrayList<Marker>()
@@ -151,17 +146,16 @@ object JournalReader {
         while (pos < b.size) {
             if (b.size - pos < 5) break // abgeschnitten
             val type = b[pos].toInt() and 0xFF
-            val len = ByteBuffer.wrap(b, pos + 1, 4).int
+            val len = b.intAt(pos + 1)
             if (len < 0 || len > JournalFormat.MAX_PAYLOAD || type !in listOf(1, 2, 255)) { status = JournalStatus.DAMAGED; break }
             val end = pos + 5 + len + 4
             if (end > b.size) break // abgeschnitten
-            if (ByteBuffer.wrap(b, end - 4, 4).int != JournalFormat.crc(b, pos, 5 + len)) { status = JournalStatus.DAMAGED; break }
-            val p = ByteBuffer.wrap(b, pos + 5, len)
+            if (b.intAt(end - 4) != JournalFormat.crc(b, pos, 5 + len)) { status = JournalStatus.DAMAGED; break }
             when (type) {
                 JournalFormat.T_SAMPLES -> {
                     if (len < 8 || (len - 8) % 2 != 0) { status = JournalStatus.DAMAGED; break }
-                    val first = p.long
-                    val vals = ShortArray((len - 8) / 2) { p.short }
+                    val first = b.longAt(pos + 5)
+                    val vals = ShortArray((len - 8) / 2) { b.shortAt(pos + 13 + 2 * it) }
                     if (nextExpected >= 0 && first > nextExpected) gaps += GapInfo(nextExpected, first)
                     nextExpected = first + vals.size
                     samples += SampleBlock(first, vals)
@@ -169,7 +163,7 @@ object JournalReader {
                 JournalFormat.T_MARKER -> {
                     val src = if (len == 9) MarkerSource.of(b[pos + 5 + 8].toInt()) else null
                     if (src == null) { status = JournalStatus.DAMAGED; break }
-                    markers += Marker(p.long, src)
+                    markers += Marker(b.longAt(pos + 5), src)
                 }
                 else -> {
                     reason = CloseReason.of(b[pos + 5].toInt()) ?: run { status = JournalStatus.DAMAGED; null }
@@ -193,12 +187,12 @@ object Journal {
      * Eine bereits abgeschlossene Datei bleibt unverändert. Ein beschädigter Kopf wirft [JournalException].
      * Kaputte Stelle mitten in der Datei: alles dahinter wird verworfen (Anhängen kennt keine Reparatur).
      */
-    fun recover(file: File): RecoveryResult {
+    fun recover(file: PlatformFile): RecoveryResult {
         val c = JournalReader.read(file)
         val kept = c.samples.sumOf { it.values.size }
         if (c.status == JournalStatus.COMPLETE) return RecoveryResult(false, 0, kept)
         val discarded = c.fileBytes - c.validBytes
-        RandomAccessFile(file, "rw").use { it.setLength(c.validBytes); it.fd.sync() }
+        AppendFile(file).run { truncate(c.validBytes); close() }
         JournalWriter.openAtEnd(file).close(CloseReason.RECOVERED)
         return RecoveryResult(true, discarded, kept)
     }

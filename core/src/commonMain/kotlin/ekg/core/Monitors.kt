@@ -87,7 +87,7 @@ class StorageMonitor(private val freeBytes: () -> Long, private val thresholdByt
     fun status(): StorageStatus = try {
         val f = freeBytes()
         StorageStatus(f, f < thresholdBytes, f / bytesPerHour)
-    } catch (e: java.io.IOException) {
+    } catch (e: IOException) {
         StorageStatus(null, false, Double.NaN)
     }
 }

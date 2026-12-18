@@ -1,6 +1,5 @@
 package ekg.core
 
-import java.util.Random
 import kotlin.math.PI
 import kotlin.math.exp
 import kotlin.math.roundToInt
@@ -24,10 +23,10 @@ class EcgSimulator(
     override var position: Long = 0
         private set
 
-    private val rng = Random(seed)
+    private val rng = JavaRandom(seed)
     private val beats = ArrayDeque<Double>() // R-Zacken in Sekunden
     private var lastBeat = 0.4
-    private val wanderPhase = Random(seed xor 0x5DEECE66DL).nextDouble() * 2 * PI
+    private val wanderPhase = JavaRandom(seed xor 0x5DEECE66DL).nextDouble() * 2 * PI
 
     init { beats.addLast(lastBeat) }
 

@@ -1,19 +1,29 @@
 plugins {
-    kotlin("jvm")
+    kotlin("multiplatform")
 }
 
-kotlin { compilerOptions { jvmTarget.set(org.jetbrains.kotlin.gradle.dsl.JvmTarget.JVM_17) } }
-java { sourceCompatibility = JavaVersion.VERSION_17; targetCompatibility = JavaVersion.VERSION_17 }
+kotlin {
+    jvm { compilerOptions { jvmTarget.set(org.jetbrains.kotlin.gradle.dsl.JvmTarget.JVM_17) } }
+    // die iPhone-App (ios/) bindet denselben Kern als statisches Framework ein
+    listOf(iosArm64(), iosSimulatorArm64()).forEach {
+        it.binaries.framework { baseName = "EkgCore"; isStatic = true }
+    }
+    compilerOptions { freeCompilerArgs.add("-Xexpect-actual-classes") }
 
-dependencies {
-    // Android bringt org.json selbst mit
-    compileOnly("org.json:json:20240303")
-    testImplementation("org.json:json:20240303")
-    testImplementation(kotlin("test"))
+    sourceSets {
+        // Android bringt org.json selbst mit
+        jvmMain.dependencies { compileOnly("org.json:json:20240303") }
+        jvmTest.dependencies {
+            implementation("org.json:json:20240303")
+            implementation(kotlin("test"))
+        }
+    }
 }
 
-tasks.test {
+tasks.named<Test>("jvmTest") {
     useJUnitPlatform()
     // Absturztest startet ein Kind-JVM mit demselben Klassenpfad
-    systemProperty("ekg.classpath", sourceSets.test.get().runtimeClasspath.asPath)
+    doFirst { systemProperty("ekg.classpath", classpath.asPath) }
 }
+
+tasks.register("test") { dependsOn("jvmTest") }

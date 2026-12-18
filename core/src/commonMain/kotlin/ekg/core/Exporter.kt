@@ -1,20 +1,10 @@
 package ekg.core
 
-import java.io.BufferedWriter
-import java.io.File
-import java.io.IOException
-import java.nio.ByteBuffer
-import java.nio.ByteOrder
-import java.nio.file.Files
-import java.nio.file.StandardCopyOption
-import java.security.MessageDigest
-import java.time.Instant
-import java.time.ZoneOffset
-import java.util.Locale
+import kotlin.time.Clock
 
 class ExportException(msg: String, cause: Throwable? = null) : Exception(msg, cause)
 
-class ExportResult(val edf: File, val csv: File, val events: File, val checksums: File)
+class ExportResult(val edf: PlatformFile, val csv: PlatformFile, val events: PlatformFile, val checksums: PlatformFile)
 
 fun MarkerSource.label() = when (this) {
     MarkerSource.LAP_BUTTON -> "Rundentaste"
@@ -34,10 +24,11 @@ object Exporter {
     private val MONTHS = listOf("JAN", "FEB", "MAR", "APR", "MAY", "JUN", "JUL", "AUG", "SEP", "OCT", "NOV", "DEC")
     private const val GAP_VALUE = Short.MIN_VALUE
 
-    fun wasExported(journal: File) = File(journal.path + ".exported").exists()
+    fun wasExported(journal: PlatformFile) = journal.sibling(".exported").isPresent
 
-    fun export(journal: File, outDir: File, baseName: String): ExportResult {
-        val c = try { JournalReader.read(journal) } catch (e: JournalException) { throw ExportException("Datei nicht lesbar: ${e.message}", e) }
+    @Throws(ExportException::class)
+    fun export(journal: PlatformFile, outDir: PlatformFile, baseName: String): ExportResult {
+        val c = try { JournalReader.read(journal) } catch (e: Exception) { throw ExportException("Datei nicht lesbar: ${e.message}", e) }
         if (c.status != JournalStatus.COMPLETE) throw ExportException("Aufzeichnung nicht abgeschlossen (${c.status}); erst retten")
         val rate = c.sampleRateHz
         val total = c.samples.maxOfOrNull { it.firstIndex + it.values.size } ?: 0L
@@ -57,87 +48,84 @@ object Exporter {
             digital[(b.firstIndex + i).toInt()] = if (v == GAP_VALUE) (GAP_VALUE + 1).toShort() else v
         }
 
-        outDir.mkdirs()
         val names = listOf("$baseName.edf", "$baseName.csv", "$baseName.ereignisse.csv", "$baseName.sha256")
-        val tmps = names.map { File(outDir, "$it.tmp") }
-        val finals = names.map { File(outDir, it) }
-        val moved = ArrayList<File>()
+        val tmps = names.map { outDir.child("$it.tmp") }
+        val finals = names.map { outDir.child(it) }
+        val moved = ArrayList<PlatformFile>()
         try {
-            tmps[0].writeBytes(edf(c, rate, records, digital, gaps))
-            tmps[1].bufferedWriter().use { w -> csv(w, c, rate) }
-            tmps[2].bufferedWriter().use { w -> events(w, c, rate, gaps) }
-            val sums = (0..2).joinToString("") { "${sha256(tmps[it])}  ${names[it]}\n" }
-            tmps[3].writeText(sums)
+            outDir.makeDirs()
+            tmps[0].writeAll(edf(c, rate, records, digital, gaps))
+            tmps[1].writeAll(csv(c, rate).encodeToByteArray())
+            tmps[2].writeAll(events(c, rate, gaps).encodeToByteArray())
+            val sums = (0..2).joinToString("") { "${sha256Hex(tmps[it].readAll())}  ${names[it]}\n" }
+            tmps[3].writeAll(sums.encodeToByteArray())
             for (i in 0..3) {
-                Files.move(tmps[i].toPath(), finals[i].toPath(), StandardCopyOption.REPLACE_EXISTING)
+                tmps[i].moveTo(finals[i])
                 moved += finals[i]
             }
-            File(journal.path + ".exported").writeText("${Instant.now()}\n${outDir.path}/$baseName\n")
+            journal.sibling(".exported").writeAll("${Clock.System.now()}\n${outDir.pathString}/$baseName\n".encodeToByteArray())
         } catch (e: IOException) {
-            moved.forEach { it.delete() }
-            tmps.forEach { it.delete() }
+            moved.forEach { it.remove() }
+            tmps.forEach { it.remove() }
             throw ExportException("Export gescheitert: ${e.message}", e)
         }
         return ExportResult(finals[0], finals[1], finals[2], finals[3])
     }
 
-    private fun sha256(f: File): String =
-        MessageDigest.getInstance("SHA-256").digest(f.readBytes()).joinToString("") { "%02x".format(it) }
+    /** `index / rate` in Sekunden mit sechs Nachkommastellen, kaufmännisch gerundet, immer mit Punkt. */
+    private fun t6(index: Long, rate: Int): String {
+        val micro = (index * 2_000_000 + rate) / (2L * rate)
+        return "${micro / 1_000_000}.${(micro % 1_000_000).toString().padStart(6, '0')}"
+    }
 
-    private fun t6(index: Long, rate: Int) = String.format(Locale.ROOT, "%.6f", index.toDouble() / rate)
-
-    private fun csv(w: BufferedWriter, c: JournalContents, rate: Int) {
-        w.write("index,t_s,uv\n")
+    private fun csv(c: JournalContents, rate: Int) = buildString {
+        append("index,t_s,uv\n")
         for (b in c.samples) b.values.forEachIndexed { i, v ->
             val idx = b.firstIndex + i
-            w.write("$idx,${t6(idx, rate)},$v\n")
+            append(idx).append(',').append(t6(idx, rate)).append(',').append(v.toInt()).append('\n')
         }
     }
 
-    private fun events(w: BufferedWriter, c: JournalContents, rate: Int, gaps: List<GapInfo>) {
-        w.write("art,index,t_s,dauer_s,detail\n")
-        data class Ev(val idx: Long, val line: String)
+    private fun events(c: JournalContents, rate: Int, gaps: List<GapInfo>): String {
+        class Ev(val idx: Long, val line: String)
         val evs = ArrayList<Ev>()
         c.markers.forEach { evs += Ev(it.sampleIndex, "marker,${it.sampleIndex},${t6(it.sampleIndex, rate)},,${it.source.label()}") }
         gaps.forEach { evs += Ev(it.afterIndex, "luecke,${it.afterIndex},${t6(it.afterIndex, rate)},${t6(it.nextIndex - it.afterIndex, rate)},fehlende Werte") }
-        evs.sortedBy { it.idx }.forEach { w.write(it.line + "\n") }
+        return "art,index,t_s,dauer_s,detail\n" + evs.sortedBy { it.idx }.joinToString("") { it.line + "\n" }
     }
 
     private fun pad(s: String, n: Int): ByteArray {
         require(s.length <= n) { "Feld zu lang: $s" }
-        return (s + " ".repeat(n - s.length)).toByteArray(Charsets.US_ASCII)
+        return (s + " ".repeat(n - s.length)).encodeToByteArray()
     }
 
-    private fun tal(onset: Double, dur: Double?, text: String?): ByteArray {
-        val sb = StringBuilder()
-        sb.append(String.format(Locale.ROOT, "+%.6f", onset))
-        if (dur != null) sb.append('\u0015').append(String.format(Locale.ROOT, "%.6f", dur))
-        sb.append('\u0014')
-        if (text != null) sb.append(text).append('\u0014')
-        sb.append('\u0000')
-        return sb.toString().toByteArray(Charsets.UTF_8)
+    /** Zeitstempel-Anmerkung (TAL); Zeiten in Abtastwerten. */
+    private fun tal(onset: Long, dur: Long?, rate: Int, text: String): ByteArray {
+        val d = if (dur != null) "\u0015" + t6(dur, rate) else ""
+        return "+${t6(onset, rate)}$d\u0014$text\u0014\u0000".encodeToByteArray()
     }
 
     private fun edf(c: JournalContents, rate: Int, records: Int, digital: ShortArray, gaps: List<GapInfo>): ByteArray {
-        val start = Instant.ofEpochMilli(c.startEpochMs).atOffset(ZoneOffset.UTC)
+        val start = UtcTime(c.startEpochMs)
         // Anmerkungen je Datensatz
         val perRecord = Array(records) { ArrayList<ByteArray>() }
-        for (r in 0 until records) perRecord[r] += "+$r\u0014\u0014\u0000".toByteArray(Charsets.UTF_8) // Zeitmarke des Datensatzes
+        for (r in 0 until records) perRecord[r] += "+$r\u0014\u0014\u0000".encodeToByteArray() // Zeitmarke des Datensatzes
         fun recOf(idx: Long) = minOf(records - 1, (idx / rate).toInt())
-        c.markers.forEach { perRecord[recOf(it.sampleIndex)] += tal(it.sampleIndex.toDouble() / rate, null, "Marker (${it.source.label()})") }
-        gaps.forEach { perRecord[recOf(it.afterIndex)] += tal(it.afterIndex.toDouble() / rate, (it.nextIndex - it.afterIndex).toDouble() / rate, "Luecke") }
-        val annBytes = perRecord.map { l -> l.sumOf { it.size } }.max()
+        c.markers.forEach { perRecord[recOf(it.sampleIndex)] += tal(it.sampleIndex, null, rate, "Marker (${it.source.label()})") }
+        gaps.forEach { perRecord[recOf(it.afterIndex)] += tal(it.afterIndex, it.nextIndex - it.afterIndex, rate, "Luecke") }
+        val annBytes = perRecord.maxOf { l -> l.sumOf { it.size } }
         val annSpr = (annBytes + 1) / 2
 
         val ns = 2
-        val hdr = ByteBuffer.allocate(256 * (ns + 1))
-        fun put(s: String, n: Int) = hdr.put(pad(s, n))
+        val headerSize = 256 * (ns + 1)
+        val out = ByteWriter(headerSize + records * (rate + annSpr) * 2)
+        fun put(s: String, n: Int) = out.put(pad(s, n))
         put("0", 8)
         put("X X X X", 80)
-        put("Startdate ${"%02d".format(start.dayOfMonth)}-${MONTHS[start.monthValue - 1]}-${start.year} X X Karoo-EKG", 80)
-        put("%02d.%02d.%02d".format(start.dayOfMonth, start.monthValue, start.year % 100), 8)
-        put("%02d.%02d.%02d".format(start.hour, start.minute, start.second), 8)
-        put((256 * (ns + 1)).toString(), 8)
+        put("Startdate ${start.day.pad()}-${MONTHS[start.month - 1]}-${start.year} X X Karoo-EKG", 80)
+        put("${start.day.pad()}.${start.month.pad()}.${(start.year % 100).pad()}", 8)
+        put("${start.hour.pad()}.${start.minute.pad()}.${start.second.pad()}", 8)
+        put(headerSize.toString(), 8)
         put("EDF+C", 44)
         put(records.toString(), 8)
         put("1", 8)
@@ -153,16 +141,14 @@ object Exporter {
         put("ungefiltert", 80); put("", 80)
         put(rate.toString(), 8); put(annSpr.toString(), 8)
         put("", 32); put("", 32)
-        check(hdr.position() == hdr.capacity())
+        check(out.position == headerSize)
 
-        val out = ByteBuffer.allocate(hdr.capacity() + records * (rate + annSpr) * 2).order(ByteOrder.LITTLE_ENDIAN)
-        out.put(hdr.array())
         for (r in 0 until records) {
-            for (i in 0 until rate) out.putShort(digital[r * rate + i])
+            for (i in 0 until rate) out.putShortLE(digital[r * rate + i].toInt())
             var n = 0
             perRecord[r].forEach { out.put(it); n += it.size }
             repeat(annSpr * 2 - n) { out.put(0) }
         }
-        return out.array()
+        return out.bytes
     }
 }

@@ -1,7 +1,5 @@
 package ekg.core
 
-import java.io.IOException
-
 /**
  * Sammelt Gurt-Daten zu Blöcken von [blockSeconds] Sekunden und schreibt sie ins Journal.
  * Hält nie von selbst an: Auto-Pause ändert nichts; nur wer [stopOnManualPause] einschaltet (ab Werk aus),
@@ -29,7 +27,7 @@ class Recorder(
         private set
 
     /** Index hinter dem letzten gelieferten Wert. */
-    val position: Long @Synchronized get() = nextIndex
+    val position: Long @JvmSync get() = nextIndex
     /** Werte, die schon im Journal stehen (für „gesichert vor … s“). */
     var savedSamples = 0L
         private set
@@ -42,7 +40,7 @@ class Recorder(
     var markerCount = 0
         private set
 
-    @Synchronized fun feed(firstIndex: Long, values: ShortArray) {
+    @JvmSync fun feed(firstIndex: Long, values: ShortArray) {
         check(!stopped) { "gestoppt" }
         if (paused || values.isEmpty()) return
         if (recordedSamples > 0 && firstIndex > nextIndex) { gapSamples += firstIndex - nextIndex; gapCount++ }
@@ -67,23 +65,23 @@ class Recorder(
     }
 
     /** Marker an der aktuellen Position, sofort auf dem Speicher. false bei Schreibfehler. */
-    @Synchronized fun marker(source: MarkerSource): Boolean {
+    @JvmSync fun marker(source: MarkerSource): Boolean {
         check(!stopped) { "gestoppt" }
         return try { writer.appendMarker(nextIndex, source); markerCount++; true } catch (e: IOException) { writeError = true; false }
     }
 
-    @Synchronized fun onRidePause(manual: Boolean) {
+    @JvmSync fun onRidePause(manual: Boolean) {
         if (manual && stopOnManualPause) pause()
     }
 
-    @Synchronized fun onRideResume() = resume()
+    @JvmSync fun onRideResume() = resume()
 
     /** Hält die Aufnahme an (Werte werden verworfen), das Journal bleibt offen. */
-    @Synchronized fun pause() { flushAll(); paused = true }
+    @JvmSync fun pause() { flushAll(); paused = true }
 
-    @Synchronized fun resume() { paused = false }
+    @JvmSync fun resume() { paused = false }
 
-    @Synchronized fun stop(reason: CloseReason) {
+    @JvmSync fun stop(reason: CloseReason) {
         if (stopped) return
         flushAll()
         try { writer.close(reason) } catch (e: IOException) { writeError = true } // Datei bleibt offen und wird gerettet

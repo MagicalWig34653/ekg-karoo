@@ -1,7 +1,5 @@
 package ekg.core
 
-import java.io.File
-
 /** Fahrtzustand der Karoo-Fahrt (entspricht karoo-ext `RideState`). */
 enum class Ride { IDLE, RECORDING, PAUSED_AUTO, PAUSED_MANUAL }
 
@@ -46,7 +44,7 @@ fun countBeats(samples: ShortArray, sampleRateHz: Int): Int {
  * Die Karoo-Erweiterung ruft [tick] regelmäßig auf. Ein Objekt je Prozess.
  */
 class EkgEngine(
-    private val dir: File,
+    private val dir: PlatformFile,
     private val clock: () -> Long,
     private val settings: () -> Settings,
     private val adapter: () -> StrapAdapter,
@@ -68,12 +66,12 @@ class EkgEngine(
     private var lastMarkerAt = -1.0
     private var storageDismissed = false
 
-    val activeId: String? @Synchronized get() = if (active()) session.id else null
+    val activeId: String? @JvmSync get() = if (active()) session.id else null
     /** Höchstens einmal je Aufzeichnung > 0: Die Erweiterung zeigt dann die Karoo-Meldung. */
-    val contactNoticeCount: Int @Synchronized get() = if (active()) pipeline.contact.noticeCount else 0
+    val contactNoticeCount: Int @JvmSync get() = if (active()) pipeline.contact.noticeCount else 0
 
     init {
-        dir.mkdirs()
+        dir.makeDirs()
         store.recoverAll()
         reset()
     }
@@ -98,19 +96,19 @@ class EkgEngine(
 
     private fun remember(v: ShortArray) {
         val take = minOf(v.size, recent.size)
-        System.arraycopy(recent, take, recent, 0, recent.size - take)
-        System.arraycopy(v, v.size - take, recent, recent.size - take, take)
+        recent.copyInto(recent, 0, take, recent.size)
+        v.copyInto(recent, recent.size - take, v.size - take, v.size)
         recentCount = minOf(recent.size, recentCount + take)
     }
 
     /** Die letzten [seconds] Sekunden vom Gurt (für Vorschau und Kontaktprüfung). */
-    @Synchronized fun recentSamples(seconds: Int): ShortArray {
+    @JvmSync fun recentSamples(seconds: Int): ShortArray {
         val n = minOf(recentCount, seconds * sampleRateHz)
         return recent.copyOfRange(recent.size - n, recent.size)
     }
 
     /** Geänderte Einstellungen oder ein anderer Gurt gelten sofort, solange nicht aufgezeichnet wird. */
-    @Synchronized fun applySettings() { if (!active()) reset() }
+    @JvmSync fun applySettings() { if (!active()) reset() }
 
     private fun begin(start: () -> Unit) {
         if (active()) return
@@ -118,11 +116,11 @@ class EkgEngine(
         start()
         if (!active()) return
         // nur Beiwerk: scheitert das, läuft die Aufzeichnung trotzdem
-        runCatching { File(dir, "${session.id}.journal.strap").writeText(strapName()) }
+        val unused = runCatching { dir.child("${session.id}.journal.strap").writeAll(strapName().encodeToByteArray()) }
         newPipeline(); savedAt = clock(); pipeline.tick()
     }
 
-    @Synchronized fun rideState(next: Ride) {
+    @JvmSync fun rideState(next: Ride) {
         val before = ride
         ride = next
         if (next == Ride.IDLE) {
@@ -137,18 +135,18 @@ class EkgEngine(
         }
     }
 
-    @Synchronized fun startManual() = begin { session.startManual() }
-    @Synchronized fun stopTap(): StopResult = session.stopTap()
-    @Synchronized fun resumeRecording() { session.resume() }
-    @Synchronized fun dismissStorage() { storageDismissed = true }
+    @JvmSync fun startManual() = begin { session.startManual() }
+    @JvmSync fun stopTap(): StopResult = session.stopTap()
+    @JvmSync fun resumeRecording() { session.resume() }
+    @JvmSync fun dismissStorage() { storageDismissed = true }
 
-    @Synchronized fun marker(source: MarkerSource): Boolean {
+    @JvmSync fun marker(source: MarkerSource): Boolean {
         val ok = session.marker(source)
         if (ok) lastMarkerAt = elapsed()
         return ok
     }
 
-    @Synchronized fun tick() {
+    @JvmSync fun tick() {
         pipeline.tick()
         strapAdapter.batteryPercent?.let { lastBattery = it }
         if (session.state == SessionState.CLOSED) reset() // 5 Minuten „Weiter aufzeichnen“ abgelaufen
@@ -165,10 +163,10 @@ class EkgEngine(
         return (clock() - since) / 1000
     }
 
-    @Synchronized fun contactState(): ContactState = pipeline.contact.state()
-    @Synchronized fun linked(): Boolean = pipeline.link == LinkState.CONNECTED
+    @JvmSync fun contactState(): ContactState = pipeline.contact.state()
+    @JvmSync fun linked(): Boolean = pipeline.link == LinkState.CONNECTED
 
-    @Synchronized fun field(): Field {
+    @JvmSync fun field(): Field {
         val strap = strapName()
         if (!active()) return Field(
             FieldKind.OFF, "EKG · aus",
@@ -209,7 +207,7 @@ class EkgEngine(
                 kind = FieldKind.STOPPED, title = "EKG gestoppt",
                 headline = "${Format.duration(stats.durationSec)} gespeichert",
                 detail = ((session.resumeRemainingMs() + 999) / 1000).let {
-                    "Noch %d:%02d min: gleiche Aufzeichnung.".format(it / 60, it % 60)
+                    "Noch ${it / 60}:${(it % 60).toInt().pad()} min: gleiche Aufzeichnung."
                 },
                 contact = null, actions = listOf(FieldAction.RESUME),
             )

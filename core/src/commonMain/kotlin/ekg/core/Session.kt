@@ -1,10 +1,5 @@
 package ekg.core
 
-import java.io.File
-import java.time.Instant
-import java.time.ZoneOffset
-import java.time.format.DateTimeFormatter
-
 enum class SessionState { IDLE, RECORDING, STOP_ARMED, STOPPED_RESUMABLE, CLOSED }
 enum class StartMode { WITH_RIDE, MANUAL }
 enum class StopResult { ARMED, STOPPED, IGNORED }
@@ -16,7 +11,7 @@ enum class StopResult { ARMED, STOPPED, IGNORED }
  * [RecordingStore.recoverAll] rettet es). Das Ende der Fahrt schließt sofort. Die Zeit kommt von [clock].
  */
 class RecordingSession(
-    private val dir: File,
+    private val dir: PlatformFile,
     private val clock: () -> Long,
     private val sampleRateHz: Int = 130,
     private val startMode: StartMode = StartMode.WITH_RIDE,
@@ -25,7 +20,9 @@ class RecordingSession(
     companion object {
         const val ARM_WINDOW_MS = 5_000L
         const val RESUME_WINDOW_MS = 5 * 60_000L
-        private val NAME = DateTimeFormatter.ofPattern("yyyyMMdd-HHmmss").withZone(ZoneOffset.UTC)
+
+        /** `yyyyMMdd-HHmmss` in UTC. */
+        private fun name(epochMs: Long) = UtcTime(epochMs).run { "${year.pad(4)}${month.pad()}${day.pad()}-${hour.pad()}${minute.pad()}${second.pad()}" }
     }
 
     var state = SessionState.IDLE
@@ -38,41 +35,41 @@ class RecordingSession(
     private var armedAt = 0L
     private var stoppedAt = 0L
 
-    val savedSamples: Long @Synchronized get() = recorder?.savedSamples ?: 0
-    val paused: Boolean @Synchronized get() = recorder?.paused ?: false
+    val savedSamples: Long @JvmSync get() = recorder?.savedSamples ?: 0
+    val paused: Boolean @JvmSync get() = recorder?.paused ?: false
 
     private fun begin() {
-        dir.mkdirs()
+        dir.makeDirs()
         startEpochMs = clock()
-        val base = NAME.format(Instant.ofEpochMilli(startEpochMs))
+        val base = name(startEpochMs)
         var n = 1
         var name = base
-        while (File(dir, "$name.journal").exists()) name = "$base-${++n}"
+        while (dir.child("$name.journal").isPresent) name = "$base-${++n}"
         id = name
-        recorder = Recorder(JournalWriter.create(File(dir, "$name.journal"), sampleRateHz, startEpochMs),
+        recorder = Recorder(JournalWriter.create(dir.child("$name.journal"), sampleRateHz, startEpochMs),
             sampleRateHz, stopOnManualPause = stopOnManualPause)
         state = SessionState.RECORDING
     }
 
     private fun idle() = state == SessionState.IDLE || state == SessionState.CLOSED
 
-    @Synchronized fun onRideStart() { if (startMode == StartMode.WITH_RIDE && idle()) begin() }
-    @Synchronized fun startManual() { if (idle()) begin() }
+    @JvmSync fun onRideStart() { if (startMode == StartMode.WITH_RIDE && idle()) begin() }
+    @JvmSync fun startManual() { if (idle()) begin() }
 
-    @Synchronized fun feed(firstIndex: Long, values: ShortArray) {
+    @JvmSync fun feed(firstIndex: Long, values: ShortArray) {
         if (state == SessionState.RECORDING || state == SessionState.STOP_ARMED) recorder!!.feed(firstIndex, values)
     }
 
-    @Synchronized fun marker(source: MarkerSource): Boolean {
+    @JvmSync fun marker(source: MarkerSource): Boolean {
         if (state != SessionState.RECORDING && state != SessionState.STOP_ARMED) return false
         recorder!!.marker(source)
         return true
     }
 
-    @Synchronized fun onRidePause(manual: Boolean) { if (state == SessionState.RECORDING) recorder!!.onRidePause(manual) }
-    @Synchronized fun onRideResume() { if (state == SessionState.RECORDING) recorder!!.onRideResume() }
+    @JvmSync fun onRidePause(manual: Boolean) { if (state == SessionState.RECORDING) recorder!!.onRidePause(manual) }
+    @JvmSync fun onRideResume() { if (state == SessionState.RECORDING) recorder!!.onRideResume() }
 
-    @Synchronized fun stopTap(): StopResult {
+    @JvmSync fun stopTap(): StopResult {
         tick()
         return when (state) {
             SessionState.RECORDING -> { state = SessionState.STOP_ARMED; armedAt = clock(); StopResult.ARMED }
@@ -84,30 +81,30 @@ class RecordingSession(
     }
 
     /** „Weiter aufzeichnen“; nur innerhalb von [RESUME_WINDOW_MS] nach STOPP. */
-    @Synchronized fun resume(): Boolean {
+    @JvmSync fun resume(): Boolean {
         tick()
         if (state != SessionState.STOPPED_RESUMABLE) return false
         recorder!!.resume(); state = SessionState.RECORDING
         return true
     }
 
-    @Synchronized fun onRideEnd() = close()
-    @Synchronized fun shutdown() = close()
+    @JvmSync fun onRideEnd() = close()
+    @JvmSync fun shutdown() = close()
 
-    @Synchronized fun resumeRemainingMs(): Long =
+    @JvmSync fun resumeRemainingMs(): Long =
         if (state == SessionState.STOPPED_RESUMABLE) maxOf(0, RESUME_WINDOW_MS - (clock() - stoppedAt)) else 0
 
-    @Synchronized fun armedRemainingMs(): Long =
+    @JvmSync fun armedRemainingMs(): Long =
         if (state == SessionState.STOP_ARMED) maxOf(0, ARM_WINDOW_MS - (clock() - armedAt)) else 0
 
     /** Läuft die Fristen ab; die Erweiterung ruft das regelmäßig auf. */
-    @Synchronized fun tick() {
+    @JvmSync fun tick() {
         val t = clock()
         if (state == SessionState.STOP_ARMED && t - armedAt > ARM_WINDOW_MS) state = SessionState.RECORDING
         if (state == SessionState.STOPPED_RESUMABLE && t - stoppedAt > RESUME_WINDOW_MS) close()
     }
 
-    @Synchronized fun stats(): SessionStats {
+    @JvmSync fun stats(): SessionStats {
         val r = recorder
         return SessionStats(state, (r?.position ?: 0L).toDouble() / sampleRateHz, (r?.gapSamples ?: 0L).toDouble() / sampleRateHz,
             r?.gapCount ?: 0, r?.markerCount ?: 0, r?.writeError ?: false)

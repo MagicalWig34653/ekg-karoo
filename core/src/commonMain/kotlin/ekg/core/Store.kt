@@ -1,7 +1,5 @@
 package ekg.core
 
-import java.io.File
-
 enum class RecordingState { COMPLETE, RECOVERED, OPEN, DAMAGED, UNREADABLE }
 
 data class RecordingSummary(
@@ -26,18 +24,18 @@ data class DeletePrompt(val id: String, val startEpochMs: Long, val durationSec:
  * Liste und Verwaltung der Aufzeichnungen (`<id>.journal` in einem Ordner).
  * Gelöscht wird nur auf ausdrücklichen Aufruf von [delete] mit `confirmed = true`; es gibt kein Aufräumen von selbst.
  */
-class RecordingStore(private val dir: File) {
-    private fun file(id: String): File {
+class RecordingStore(private val dir: PlatformFile) {
+    private fun file(id: String): PlatformFile {
         if (!id.matches(Regex("[A-Za-z0-9._-]+")) || id.startsWith(".")) throw NoSuchElementException(id)
-        val f = File(dir, "$id.journal")
-        if (!f.isFile) throw NoSuchElementException(id)
+        val f = dir.child("$id.journal")
+        if (!f.isPlainFile) throw NoSuchElementException(id)
         return f
     }
 
-    private fun summarize(f: File): Pair<RecordingSummary, JournalContents?> {
-        val id = f.name.removeSuffix(".journal")
+    private fun summarize(f: PlatformFile): Pair<RecordingSummary, JournalContents?> {
+        val id = f.fileName.removeSuffix(".journal")
         val exported = Exporter.wasExported(f)
-        val strap = File(f.path + ".strap").takeIf { it.isFile }?.readText()?.ifBlank { null }
+        val strap = f.sibling(".strap").takeIf { it.isPlainFile }?.readAll()?.decodeToString()?.ifBlank { null }
         return try {
             val c = JournalReader.read(f)
             val rate = c.sampleRateHz
@@ -49,17 +47,18 @@ class RecordingStore(private val dir: File) {
                 else -> RecordingState.COMPLETE
             }
             RecordingSummary(id, c.startEpochMs, end.toDouble() / rate, c.gapSamples.toDouble() / rate,
-                c.markers.size, state, exported, f.length(), strap) to c
+                c.markers.size, state, exported, f.sizeBytes, strap) to c
         } catch (e: JournalException) {
-            RecordingSummary(id, f.lastModified(), 0.0, 0.0, 0, RecordingState.UNREADABLE, exported, f.length(), strap) to null
+            RecordingSummary(id, f.modifiedMs, 0.0, 0.0, 0, RecordingState.UNREADABLE, exported, f.sizeBytes, strap) to null
         }
     }
 
-    private fun files(): List<File> = dir.listFiles { x -> x.isFile && x.name.endsWith(".journal") }?.toList() ?: emptyList()
+    private fun files(): List<PlatformFile> = dir.entries().filter { it.fileName.endsWith(".journal") && it.isPlainFile }
 
     /** Neueste zuerst. */
     fun list(): List<RecordingSummary> = files().map { summarize(it).first }.sortedByDescending { it.startEpochMs }
 
+    @Throws(NoSuchElementException::class)
     fun detail(id: String): RecordingDetail {
         val (s, c) = summarize(file(id))
         return RecordingDetail(s, c?.gaps ?: emptyList(), c?.markers ?: emptyList())
@@ -68,8 +67,8 @@ class RecordingStore(private val dir: File) {
     /** Rettet offene oder beschädigte Dateien beim Start; die gerade laufende Aufzeichnung gehört in [exclude]. */
     fun recoverAll(exclude: Set<String> = emptySet()): List<String> {
         val done = ArrayList<String>()
-        for (f in files().sortedBy { it.name }) {
-            val id = f.name.removeSuffix(".journal")
+        for (f in files().sortedBy { it.fileName }) {
+            val id = f.fileName.removeSuffix(".journal")
             if (id in exclude) continue
             val s = summarize(f).first
             if (s.state != RecordingState.OPEN && s.state != RecordingState.DAMAGED) continue
@@ -78,16 +77,18 @@ class RecordingStore(private val dir: File) {
         return done
     }
 
+    @Throws(NoSuchElementException::class)
     fun deletePrompt(id: String): DeletePrompt {
         val s = summarize(file(id)).first
         return DeletePrompt(id, s.startEpochMs, s.durationSec, s.exported)
     }
 
+    @Throws(NoSuchElementException::class, IllegalStateException::class)
     fun delete(id: String, confirmed: Boolean) {
         check(confirmed) { "Löschen braucht die Bestätigung" }
         val f = file(id)
-        File(f.path + ".exported").delete()
-        File(f.path + ".strap").delete()
-        check(f.delete()) { "Löschen gescheitert" }
+        f.sibling(".exported").remove()
+        f.sibling(".strap").remove()
+        check(f.remove()) { "Löschen gescheitert" }
     }
 }
