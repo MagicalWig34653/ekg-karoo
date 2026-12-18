@@ -40,16 +40,14 @@ Spalte Anhang „Brain“: ohne Todolino-Zugang auf die Karte, das Brain hängt 
 
 ## Selbstabnahme (Soll/Ist)
 
-| Soll | Ist | Beleg |
-|---|---|---|
-| Polar H10 verbinden | teilweise: Suche, Auswahl, Verbinden und Paketweg gebaut; am echten Gurt und echten iPhone nicht geprüft | 17 bis 22 |
-| EKG aufzeichnen | erfüllt mit nachgespielten Paketen; Hintergrund mit Bildschirm aus nicht geprüft | 03, 10, 12 |
-| EKG anzeigen | erfüllt (live und gespeichert) | 02, 03, 07, 11 |
-| Liste | erfüllt | 06, 12, 16 |
-| Export | erfüllt (EDF+, CSV, Ereignisse, SHA-256; Dateien-App und Teilen) | 08, 14, 15 |
-| Mit nachgespielten Daten testen | erfüllt | `tools/ios-e2e.sh` |
-| Hell und dunkel | erfüllt; der Test prüft je Bild, ob es wirklich hell oder dunkel ist | alle |
-| Nichts veröffentlichen | erfüllt: nur Push ins private `origin`, kein `manifest.json`, kein App-Store-Connect-Eintrag | |
+- **Polar H10 verbinden:** teilweise: Suche, Auswahl, Verbinden und Paketweg gebaut; am echten Gurt und echten iPhone nicht geprüft (Beleg: 17 bis 22)
+- **EKG aufzeichnen:** erfüllt mit nachgespielten Paketen; Hintergrund mit Bildschirm aus nicht geprüft (Beleg: 03, 10, 12)
+- **EKG anzeigen:** erfüllt (live und gespeichert) (Beleg: 02, 03, 07, 11)
+- **Liste:** erfüllt (Beleg: 06, 12, 16)
+- **Export:** erfüllt (EDF+, CSV, Ereignisse, SHA-256; Dateien-App und Teilen) (Beleg: 08, 14, 15)
+- **Mit nachgespielten Daten testen:** erfüllt (Beleg: `tools/ios-e2e.sh`)
+- **Hell und dunkel:** erfüllt; der Test prüft je Bild, ob es wirklich hell oder dunkel ist (Beleg: alle)
+- **Nichts veröffentlichen:** erfüllt: nur Push ins private `origin`, kein `manifest.json`, kein App-Store-Connect-Eintrag
 
 Kontrast (berechnet aus den Farbwerten): kleinster Wert 5,0 : 1 („STOPP“ auf grauem Knopf, hell). Tippflächen mindestens 44 pt.
 Nicht geprüft: größte Schriftstufen, VoiceOver.
