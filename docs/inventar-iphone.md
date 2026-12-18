@@ -35,7 +35,7 @@ Spalte Anhang „Brain“: ohne Todolino-Zugang auf die Karte, das Brain hängt 
 
 | Kriterium | Beleg |
 |---|---|
-| 1 | `ios/` und `ios/EKGUITests/E2ETests.swift`: 5 Abläufe grün mit nachgespielten H10-Paketen (aufzeichnen, Liste, Export mit geprüfter Prüfsumme und EDF-Kopf); Lauf `tools/ios-e2e.sh`, Commit auf `t3/apple-app-cdd3701b` |
+| 1 | `ios/` und `ios/EKGUITests/E2ETests.swift`: 5 Abläufe grün mit nachgespielten H10-Paketen (aufzeichnen, Liste, Export mit geprüfter Prüfsumme und EDF-Kopf); Lauf `tools/ios-e2e.sh`; Commit `3d37a3b` auf `t3/apple-app-cdd3701b` (gepusht), App ab `90c1724` |
 | 2 | Bilder hell und dunkel in `docs/bilder/iphone/` (Tabelle oben); Selbstabnahme unten; das Urteil des unabhängigen Abnahme-Agenten steht aus, ihn startet das Brain |
 
 ## Selbstabnahme (Soll/Ist)
