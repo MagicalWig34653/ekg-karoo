@@ -135,6 +135,8 @@ class EkgEngine(
         }
     }
 
+    /** Wirft [IOException], wenn sich die Datei nicht anlegen lässt (Speicher voll). */
+    @Throws(IOException::class)
     @JvmSync fun startManual() = begin { session.startManual() }
     @JvmSync fun stopTap(): StopResult = session.stopTap()
     @JvmSync fun resumeRecording() { session.resume() }
