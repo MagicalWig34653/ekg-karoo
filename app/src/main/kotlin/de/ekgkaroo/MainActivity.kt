@@ -39,6 +39,7 @@ import ekg.core.RecordingState
 import ekg.core.RecordingSummary
 import ekg.core.StartMode
 import ekg.core.countBeats
+import ekg.core.dateTime
 import java.io.File
 import java.time.Instant
 import java.time.ZoneId
@@ -278,8 +279,8 @@ class MainActivity : Activity() {
     // --- USB-Export ---
 
     private fun export(s: RecordingSummary) {
-        val name = DateTimeFormatter.ofPattern("yyyy-MM-dd_HHmm").withZone(ZoneId.systemDefault())
-            .format(Instant.ofEpochMilli(s.startEpochMs)) + if (s.strap == "Polar H10") "_H10" else "_Beispiel"
+        val name = Exporter.baseName(DateTimeFormatter.ofPattern("yyyy-MM-dd_HHmm").withZone(ZoneId.systemDefault())
+            .format(Instant.ofEpochMilli(s.startEpochMs)), s.strap)
         val out = File(Environment.getExternalStoragePublicDirectory(Environment.DIRECTORY_DOCUMENTS), "EKG")
         screen = "exporting"
         page("Export läuft …") {

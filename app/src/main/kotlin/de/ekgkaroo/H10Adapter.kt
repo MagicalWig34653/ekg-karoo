@@ -9,29 +9,23 @@ import android.bluetooth.BluetoothManager
 import android.bluetooth.BluetoothProfile
 import android.content.Context
 import android.util.Log
-import ekg.core.Packet
-import ekg.core.PacketIndexer
+import ekg.core.H10Radio
+import ekg.core.H10Strap
 import ekg.core.PolarPmd
-import ekg.core.StrapAdapter
-import ekg.core.StrapDisconnected
 import java.util.UUID
 
-/** Polar H10 über PMD. Nach der Doku gebaut, am echten Gurt noch nicht geprüft (Tests H1 bis H4). */
+/**
+ * Android-Funkseite des Polar H10 (PMD); Zustand und Pakete in [H10Strap] aus `:core`. Nach der Doku gebaut,
+ * am echten Gurt noch nicht geprüft (Tests H1 bis H4).
+ */
 @SuppressLint("MissingPermission") // Rechte holt MainActivity vor der Gurtwahl; SecurityException wird gefangen
-class H10Adapter(private val context: Context, val address: String) : StrapAdapter {
+class H10Adapter(private val context: Context, val address: String) : H10Radio {
     private companion object {
         val BATTERY_SERVICE: UUID = UUID.fromString("0000180f-0000-1000-8000-00805f9b34fb")
         val BATTERY_LEVEL: UUID = UUID.fromString("00002a19-0000-1000-8000-00805f9b34fb")
     }
-    private val indexer = PacketIndexer(130)
-    private var origin = -1L
-    private var gatt: BluetoothGatt? = null
-    private val inbox = ArrayList<Pair<Long, ShortArray>>()
-    @Volatile private var streaming = false
-    @Volatile private var lost = false
-    private var startedAt = 0L
-    @Volatile override var batteryPercent: Int? = null
-        private set
+    val strap = H10Strap(this)
+    @Volatile private var gatt: BluetoothGatt? = null
 
     private val callback = object : BluetoothGattCallback() {
         override fun onConnectionStateChange(g: BluetoothGatt, status: Int, newState: Int) {
@@ -48,7 +42,7 @@ class H10Adapter(private val context: Context, val address: String) : StrapAdapt
             } else {
                 val c = characteristic(g, PolarPmd.CONTROL) ?: return drop()
                 c.value = PolarPmd.START_ECG
-                if (g.writeCharacteristic(c)) streaming = true else drop()
+                if (g.writeCharacteristic(c)) strap.onStreaming() else drop()
             }
         }
         // GATT erlaubt nur eine Operation zur Zeit: der Akku kommt nach dem Start-Befehl dran
@@ -56,14 +50,13 @@ class H10Adapter(private val context: Context, val address: String) : StrapAdapt
         @Deprecated("Deprecated in Java")
         @Suppress("DEPRECATION")
         override fun onCharacteristicRead(g: BluetoothGatt, c: BluetoothGattCharacteristic, status: Int) {
-            if (c.uuid == BATTERY_LEVEL && status == BluetoothGatt.GATT_SUCCESS) batteryPercent = c.value?.firstOrNull()?.toInt()?.takeIf { it in 0..100 }
+            if (c.uuid == BATTERY_LEVEL && status == BluetoothGatt.GATT_SUCCESS) c.value?.firstOrNull()?.let { strap.onBattery(it.toInt()) }
         }
         @Deprecated("Deprecated in Java")
         @Suppress("DEPRECATION")
         override fun onCharacteristicChanged(g: BluetoothGatt, c: BluetoothGattCharacteristic) {
             if (c.uuid != UUID.fromString(PolarPmd.DATA)) return
-            val values = PolarPmd.parseEcg(c.value) ?: return
-            synchronized(inbox) { inbox += System.currentTimeMillis() to values }
+            strap.onData(c.value, System.currentTimeMillis())
         }
     }
 
@@ -84,35 +77,19 @@ class H10Adapter(private val context: Context, val address: String) : StrapAdapt
         g.readCharacteristic(c)
     }
 
-    private fun drop() { lost = true; streaming = false }
+    private fun drop() = strap.onLost()
 
-    /** Baut die Verbindung nebenläufig auf; true, sobald Werte kommen können. */
-    @Synchronized override fun connect(nowMs: Long): Boolean {
-        if (streaming) return true
-        if (gatt != null && !lost && nowMs - startedAt < 10_000) return false
-        close()
+    @Synchronized override fun open(): Boolean {
         try {
             val bt = context.getSystemService(BluetoothManager::class.java).adapter ?: return false
             if (!bt.isEnabled) return false
-            lost = false
-            startedAt = nowMs
             gatt = bt.getRemoteDevice(address).connectGatt(context, false, callback)
-        } catch (e: SecurityException) { Log.w("EKG", "Bluetooth-Recht fehlt", e) }
-        return false
+        } catch (e: SecurityException) { Log.w("EKG", "Bluetooth-Recht fehlt", e); return false }
+        return true
     }
 
-    @Synchronized override fun read(nowMs: Long, originMs: Long): List<Packet> {
-        if (lost) throw StrapDisconnected()
-        if (originMs != origin) { origin = originMs; indexer.reset() }
-        val got = synchronized(inbox) { inbox.toList().also { inbox.clear() } }
-        return got.filter { it.first >= originMs }.map { (at, values) -> Packet(indexer.place(at - originMs, values.size), values) }
-    }
-
-    @Synchronized fun close() {
+    @Synchronized override fun close() {
         try { gatt?.close() } catch (e: SecurityException) { Log.w("EKG", "Bluetooth-Recht fehlt", e) }
         gatt = null
-        streaming = false
-        lost = false
-        synchronized(inbox) { inbox.clear() }
     }
 }

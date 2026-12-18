@@ -92,14 +92,14 @@ class App : Application() {
     private fun adapter(): StrapAdapter {
         val address = prefs.strapAddress
         if (demo) {
-            h10?.close(); h10 = null
+            h10?.strap?.close(); h10 = null
             val source = if (address == MITBIH) MitBihSource() else EcgSimulator(System.currentTimeMillis(), bpm = 72, noiseUv = demoNoiseUv)
             return SimulatedStrap(source, emptyList())
         }
         val old = h10
-        if (old != null && old.address == address) return old
-        old?.close()
-        return H10Adapter(this, address!!).also { h10 = it }
+        if (old != null && old.address == address) return old.strap
+        old?.strap?.close()
+        return H10Adapter(this, address!!).also { h10 = it }.strap
     }
 
     fun act(action: String) {

@@ -122,6 +122,22 @@ class JournalContents(
     val fileBytes: Long,
 ) {
     val gapSamples: Long get() = gaps.sumOf { it.nextIndex - it.afterIndex }
+
+    /** Länge in Abtastwerten einschließlich der Lücken. */
+    val sampleCount: Int get() = samples.maxOfOrNull { it.firstIndex + it.values.size }?.toInt() ?: 0
+
+    /** Ausschnitt zum Anzeigen: [count] Werte ab [from], fehlende als [MISSING]. */
+    fun window(from: Int, count: Int): ShortArray {
+        val out = ShortArray(count) { MISSING }
+        for (b in samples) {
+            val first = maxOf(from.toLong(), b.firstIndex)
+            val end = minOf(from.toLong() + count, b.firstIndex + b.values.size)
+            for (i in first until end) out[(i - from).toInt()] = b.values[(i - b.firstIndex).toInt()]
+        }
+        return out
+    }
+
+    companion object { const val MISSING = Short.MIN_VALUE }
 }
 
 object JournalReader {

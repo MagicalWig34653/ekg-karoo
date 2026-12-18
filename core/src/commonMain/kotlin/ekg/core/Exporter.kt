@@ -24,6 +24,9 @@ object Exporter {
     private val MONTHS = listOf("JAN", "FEB", "MAR", "APR", "MAY", "JUN", "JUL", "AUG", "SEP", "OCT", "NOV", "DEC")
     private const val GAP_VALUE = Short.MIN_VALUE
 
+    /** Dateiname ohne Endung: Zeitstempel (Ortszeit, `yyyy-MM-dd_HHmm`) und woher die Werte kommen. */
+    fun baseName(localStamp: String, strap: String?) = localStamp + if (strap == "Polar H10") "_H10" else "_Beispiel"
+
     fun wasExported(journal: PlatformFile) = journal.sibling(".exported").isPresent
 
     @Throws(ExportException::class)
