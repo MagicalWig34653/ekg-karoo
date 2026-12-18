@@ -32,8 +32,10 @@ struct DetailView: View {
         .background(Palette.background)
         .navigationTitle(item?.date.short ?? "")
         .navigationBarTitleDisplayMode(.inline)
+        .toolbar(.hidden, for: .tabBar)
         .onAppear { contents = model.contents(id) }
-        .confirmationDialog("Aufzeichnung löschen?", isPresented: $confirmDelete, titleVisibility: .visible) {
+        // Hinweisfenster statt Aktionsblatt: dort bleibt „Abbrechen“ sichtbar
+        .alert("Aufzeichnung löschen?", isPresented: $confirmDelete) {
             Button("Endgültig löschen", role: .destructive) {
                 model.delete(id)
                 dismiss()
@@ -90,7 +92,7 @@ struct DetailView: View {
                                 Spacer()
                                 Text("bei \(Format.shared.short(sec: at)) ›").foregroundStyle(Palette.muted)
                             }
-                            .frame(minHeight: 36)
+                            .frame(minHeight: 44)
                         }
                         .foregroundStyle(Palette.primary)
                         .accessibilityIdentifier("marker\(n + 1)")
@@ -156,6 +158,8 @@ struct DetailView: View {
                 PrimaryButton("Exportieren (EDF+ und CSV)") { export(item) }
             }
             SecondaryButton("Löschen", color: Palette.danger) { confirmDelete = true }
+                .disabled(exporting)
+                .opacity(exporting ? 0.4 : 1)
         }
     }
 

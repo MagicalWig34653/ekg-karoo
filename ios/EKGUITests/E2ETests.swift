@@ -32,7 +32,11 @@ final class E2ETests: XCTestCase {
 
         app.buttons["STOPP"].tap()
         XCTAssertTrue(app.buttons["STOPP bestätigen"].waitForExistence(timeout: 3), "ein Tippen stoppt nicht")
-        shot("04-stopp-bestaetigen")
+        // die Frage verfällt nach 5 s: für jedes Bild notfalls neu stellen
+        shot("04-stopp-bestaetigen") { if self.app.buttons["STOPP"].exists { self.app.buttons["STOPP"].tap() } }
+        XCTAssertTrue(app.buttons["STOPP"].waitForExistence(timeout: 8), "ohne zweites Tippen läuft sie weiter")
+        XCTAssertTrue(app.buttons["STOPP"].isHittable && app.buttons["Marker setzen"].isHittable, "Knöpfe nicht verdeckt")
+        app.buttons["STOPP"].tap()
         app.buttons["STOPP bestätigen"].tap()
         XCTAssertTrue(app.buttons["Weiter aufzeichnen"].waitForExistence(timeout: 5))
         shot("05-gestoppt")
@@ -44,7 +48,8 @@ final class E2ETests: XCTestCase {
         let row = app.buttons["recording"]
         XCTAssertTrue(row.waitForExistence(timeout: 5))
         XCTAssertEqual(app.buttons.matching(identifier: "recording").count, 1, "Weiter aufzeichnen: dieselbe Datei")
-        for part in ["komplett", "noch nicht exportiert", "1 Marker", "Beispieldaten"] {
+        // die Pause zwischen STOPP und „Weiter aufzeichnen“ steht ehrlich als Lücke da
+        for part in ["Lücken", "noch nicht exportiert", "1 Marker", "Beispieldaten"] {
             XCTAssertTrue(row.label.contains(part), "\(part) fehlt in: \(row.label)")
         }
         shot("06-liste")
@@ -52,6 +57,16 @@ final class E2ETests: XCTestCase {
         row.tap()
         values("recordedTrace", atLeast: 390)
         shot("07-detail")
+        // quer wischen blättert, hoch wischen scrollt die Seite, auch wenn der Finger auf der Kurve beginnt
+        let trace = app.descendants(matching: .any)["recordedTrace"].firstMatch
+        trace.swipeLeft()
+        label("windowLabel", contains: "EKG 0:06")
+        trace.swipeRight()
+        label("windowLabel", contains: "EKG 0:00")
+        let top = trace.frame.minY
+        trace.swipeUp()
+        XCTAssertLessThan(trace.frame.minY, top - 50, "die Seite scrollt nicht")
+        app.swipeDown()
         app.buttons["marker1"].tap()
         app.buttons["Exportieren (EDF+ und CSV)"].tap()
         see("✓ Exportiert", timeout: 30)
@@ -66,6 +81,9 @@ final class E2ETests: XCTestCase {
         app.buttons["Löschen"].tap()
         see("Schon exportiert", contains: true)
         shot("09-loeschen")
+        XCTAssertTrue(app.buttons["Abbrechen"].waitForExistence(timeout: 3), "Rückweg muss sichtbar sein")
+        app.buttons["Abbrechen"].tap()
+        app.buttons["Löschen"].tap()
         app.buttons["Endgültig löschen"].tap()
         see("Noch keine Aufzeichnung.")
     }
@@ -73,7 +91,7 @@ final class E2ETests: XCTestCase {
     // MARK: Gurtverlust, Abbruch, Fehler
 
     func testStrapLossIsShownAndStaysAsGap() {
-        launch("-reset", "-outage", "12-24")
+        launch("-reset", "-outage", "9-21")
         app.buttons["Verstanden"].tap()
         app.buttons["Aufzeichnung starten"].tap()
         label("headline", contains: "Kein Signal vom Gurt", timeout: 40)
@@ -85,9 +103,8 @@ final class E2ETests: XCTestCase {
         XCTAssertTrue(row.waitForExistence(timeout: 5))
         XCTAssertTrue(row.label.contains("Lücken"), row.label)
         row.tap()
-        app.buttons["Weiter ›"].tap()
-        app.buttons["Weiter ›"].tap()
-        label("windowLabel", contains: "EKG ")
+        app.buttons["Weiter ›"].tap() // 6 bis 12 s: erst Signal, dann die Lücke
+        label("windowLabel", contains: "EKG 0:06")
         shot("11-detail-luecke")
     }
 
@@ -110,7 +127,7 @@ final class E2ETests: XCTestCase {
     }
 
     func testRunningRecordingIsLockedAndFailedExportLeavesNothing() {
-        launch("-reset", "-exportFails", "-exportSeconds", "4")
+        launch("-reset", "-exportFails", "-exportSeconds", "8")
         app.buttons["Verstanden"].tap()
         app.buttons["Aufzeichnung starten"].tap()
         label("headline", contains: "Kontakt gut", timeout: 30)
@@ -126,8 +143,10 @@ final class E2ETests: XCTestCase {
         stop()
 
         tab("Aufzeichnungen") // steht noch auf der Detailseite
+        see("✓ komplett · noch nicht exportiert")
         app.buttons["Exportieren (EDF+ und CSV)"].tap()
         see("Export läuft", contains: true)
+        XCTAssertFalse(app.buttons["Löschen"].isEnabled, "nicht löschen, während exportiert wird")
         shot("14-export-laeuft")
         see("⚠ Export gescheitert", timeout: 20)
         XCTAssertTrue(app.buttons["Noch einmal versuchen"].exists)
@@ -218,15 +237,35 @@ final class E2ETests: XCTestCase {
         XCTAssertGreaterThanOrEqual(n, atLeast, "zu wenig Werte in \(id)", file: file, line: line)
     }
 
-    private func shot(_ name: String) {
+    private func shot(_ name: String, prepare: () -> Void = {}) {
         guard let dir = ProcessInfo.processInfo.environment["SHOTS_DIR"] else { return }
-        for (look, folder) in [(XCUIDevice.Appearance.light, "hell"), (.dark, "dunkel")] {
-            XCUIDevice.shared.appearance = look
-            Thread.sleep(forTimeInterval: 0.8)
-            let url = URL(fileURLWithPath: dir).appendingPathComponent(folder)
+        for look in ["hell", "dunkel"] {
+            appearance(look)
+            prepare()
+            let url = URL(fileURLWithPath: dir).appendingPathComponent(look)
             try? FileManager.default.createDirectory(at: url, withIntermediateDirectories: true)
-            XCTAssertNoThrow(try XCUIScreen.main.screenshot().pngRepresentation.write(to: url.appendingPathComponent("\(name).png")))
+            let image = XCUIScreen.main.screenshot().image
+            XCTAssertEqual(isDark(image), look == "dunkel", "\(name): Bild ist nicht \(look)")
+            XCTAssertNoThrow(try image.pngData()?.write(to: url.appendingPathComponent("\(name).png")))
         }
-        XCUIDevice.shared.appearance = .light
+        appearance("hell")
+    }
+
+    /** Seitenhintergrund am linken Rand auf halber Höhe: hell ist #F1F3F5, dunkel #000000 (hinter Dialogen grau). */
+    private func isDark(_ image: UIImage) -> Bool {
+        guard let cg = image.cgImage,
+              let dot = cg.cropping(to: CGRect(x: 8, y: cg.height / 2, width: 1, height: 1)) else { return false }
+        var p = [UInt8](repeating: 0, count: 4)
+        let ctx = CGContext(data: &p, width: 1, height: 1, bitsPerComponent: 8, bytesPerRow: 4,
+                            space: CGColorSpaceCreateDeviceRGB(), bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue)
+        ctx?.draw(dot, in: CGRect(x: 0, y: 0, width: 1, height: 1))
+        return Int(p[0]) + Int(p[1]) + Int(p[2]) < 3 * 110
+    }
+
+    /** Signal an die App (nur Debug-Bau, siehe `DebugAppearance`). */
+    private func appearance(_ look: String) {
+        CFNotificationCenterPostNotification(CFNotificationCenterGetDarwinNotifyCenter(),
+                                             CFNotificationName("de.linolaske.ekg.\(look)" as CFString), nil, nil, true)
+        Thread.sleep(forTimeInterval: 0.8)
     }
 }

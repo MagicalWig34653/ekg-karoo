@@ -4,6 +4,12 @@ import SwiftUI
 struct EKGApp: App {
     @StateObject private var model = AppModel()
 
+    init() {
+        #if DEBUG
+        DebugAppearance.listen()
+        #endif
+    }
+
     var body: some Scene {
         WindowGroup {
             RootView().environmentObject(model)

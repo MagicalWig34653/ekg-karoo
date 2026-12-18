@@ -63,7 +63,11 @@ final class BleRadio: NSObject, H10Radio, CBCentralManagerDelegate, CBPeripheral
     func centralManager(_ central: CBCentralManager, didFailToConnect p: CBPeripheral, error: Error?) { strap.onLost() }
 
     func centralManager(_ central: CBCentralManager, didDisconnectPeripheral p: CBPeripheral, error: Error?) {
-        if p === peripheral { strap.onLost() }
+        // Die Meldung zu einem selbst abgebrochenen Versuch kann nach dem neuen ankommen: dann läuft schon wieder einer
+        guard p === peripheral, p.state == .disconnected else { return }
+        strap.onLost()
+        // Takt anstoßen: im Hintergrund hält iOS die App jetzt kurz wach, der Kern startet darin den neuen Versuch
+        MainActor.assumeIsolated { onData() }
     }
 
     func peripheral(_ p: CBPeripheral, didDiscoverServices error: Error?) {

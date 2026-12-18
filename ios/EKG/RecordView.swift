@@ -18,6 +18,15 @@ struct RecordView: View {
                 .padding()
             }
             .background(Palette.background)
+            // Die Hauptknöpfe stehen fest über der Tab-Leiste, nie dahinter und nie erst nach Scrollen
+            .safeAreaInset(edge: .bottom, spacing: 0) {
+                if let f = model.field {
+                    VStack(spacing: 10) { buttons(f) }
+                        .padding(.horizontal)
+                        .padding(.vertical, 10)
+                        .background(Palette.background)
+                }
+            }
             .navigationTitle(title)
             .sheet(isPresented: $choosing) { StrapView() }
             .alert("Fehler", isPresented: Binding(get: { model.error != nil }, set: { if !$0 { model.error = nil } })) {
@@ -40,6 +49,10 @@ struct RecordView: View {
                     .font(.subheadline).foregroundStyle(Palette.warn)
             }
             Pair(label: "Gurt-Akku", value: model.battery.map { "\($0) %" } ?? "unbekannt")
+            if !model.choice.isExample && !model.linked {
+                Text("Gurt anlegen und die Elektroden anfeuchten: Er schaltet sich erst auf der Haut ein.")
+                    .font(.subheadline).foregroundStyle(Palette.warn)
+            }
             SecondaryButton("Gurt wählen", height: 44) { choosing = true }
         }
         Card {
@@ -48,16 +61,28 @@ struct RecordView: View {
                 Spacer()
                 contactLabel(model.contact)
             }
-            trace
+            trace(height: 160)
             if model.contact == .poor {
                 Text("Gurt anfeuchten, fester anlegen, direkt auf die Haut.").font(.subheadline).foregroundStyle(Palette.warn)
             }
         }
-        PrimaryButton("Aufzeichnung starten", height: 64) { model.start() }
     }
 
-    private var trace: some View {
-        TraceView(values: model.live, slots: 6 * 130)
+    @ViewBuilder private func buttons(_ f: Field) -> some View {
+        switch f.kind {
+        case .off:
+            PrimaryButton("Aufzeichnung starten", height: 60) { model.start() }
+        case .stopped:
+            PrimaryButton("Weiter aufzeichnen", height: 60) { model.resume() }
+            SecondaryButton("Fertig") { model.finish() }
+        default:
+            PrimaryButton("Marker setzen", height: 64) { model.marker() }
+            SecondaryButton(f.kind == .stopArmed ? "STOPP bestätigen" : "STOPP", color: Palette.danger) { model.stopTap() }
+        }
+    }
+
+    private func trace(height: CGFloat) -> some View {
+        TraceView(values: model.live, slots: 6 * 130, height: height)
             .accessibilityElement()
             .accessibilityLabel("EKG-Kurve, letzte 6 Sekunden")
             .accessibilityValue("\(model.live.count) Werte")
@@ -88,7 +113,7 @@ struct RecordView: View {
             if let d = f.detail { Text(d).font(.subheadline).foregroundStyle(Palette.muted) }
         }
         if f.kind != .stopped {
-            Card { trace }
+            Card { trace(height: 120) } // flach, damit die Werte darunter über den Knöpfen bleiben
         }
         if let w = f.storageWarning {
             Card(accent: Palette.warn) {
@@ -102,14 +127,6 @@ struct RecordView: View {
             Pair(label: "Gespeichert", value: f.savedText ?? "")
             Pair(label: "Lücken", value: f.gapText)
             Pair(label: "Marker", value: f.markerText)
-        }
-        if f.kind == .stopped {
-            PrimaryButton("Weiter aufzeichnen", height: 64) { model.resume() }
-            SecondaryButton("Fertig") { model.finish() }
-        } else {
-            PrimaryButton("Marker setzen", height: 72) { model.marker() }
-            SecondaryButton(f.kind == .stopArmed ? "STOPP bestätigen" : "STOPP",
-                            color: Palette.danger, height: 56) { model.stopTap() }
         }
     }
 }

@@ -1,5 +1,5 @@
 import EkgCore
-import Foundation
+import UIKit
 
 /**
  * Nur im Debug-Bau: Startargumente, mit denen die UI-Tests Zustände herstellen, die es im Simulator nicht gibt
@@ -29,3 +29,24 @@ struct DebugOptions {
         #endif
     }
 }
+
+#if DEBUG
+/**
+ * Hell/dunkel für die UI-Test-Bilder: `XCUIDevice.appearance` wirkt im iOS-27-Simulator nicht, deshalb schaltet
+ * die App auf ein Signal des Tests selbst um.
+ */
+enum DebugAppearance {
+    static func listen() {
+        for name in ["de.linolaske.ekg.hell", "de.linolaske.ekg.dunkel"] {
+            CFNotificationCenterAddObserver(CFNotificationCenterGetDarwinNotifyCenter(), nil, { _, _, name, _, _ in
+                let dark = (name?.rawValue as String?)?.hasSuffix("dunkel") == true
+                DispatchQueue.main.async {
+                    for case let scene as UIWindowScene in UIApplication.shared.connectedScenes {
+                        for window in scene.windows { window.overrideUserInterfaceStyle = dark ? .dark : .light }
+                    }
+                }
+            }, name as CFString, nil, .deliverImmediately)
+        }
+    }
+}
+#endif
