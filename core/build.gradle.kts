@@ -4,7 +4,7 @@ plugins {
 
 kotlin {
     jvm { compilerOptions { jvmTarget.set(org.jetbrains.kotlin.gradle.dsl.JvmTarget.JVM_17) } }
-    // die iPhone-App (ios/) bindet denselben Kern als statisches Framework ein
+    // the iPhone app (repo MagicalWig34653/ekg-ios, which includes this repo as a submodule) links this core as a static framework
     listOf(iosArm64(), iosSimulatorArm64()).forEach {
         it.binaries.framework { baseName = "EkgCore"; isStatic = true }
     }

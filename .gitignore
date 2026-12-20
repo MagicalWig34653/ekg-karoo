@@ -3,6 +3,3 @@ build/
 *.class
 .kotlin/
 local.properties
-ios/*.xcodeproj/
-ios/EKG/Info.plist
-ios/build/
