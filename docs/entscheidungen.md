@@ -39,3 +39,4 @@ Grundlage: `~/Development/orchestrator/runtime/ekg-konzept/` (konzept-kurz.md gi
 | 20.12.2026 | Von `ekg-ios` eingebundene Commits nie verwerfen: diesen Branch nur mit Merge-Commit nach `main` bringen (kein Squash/Rebase) | sonst zeigt das Submodul ins Leere |
 | 22.12.2026 | Kommentare der iPhone-App in `ekg-ios` auf Englisch (`7fdfd41`); Nutzertexte bleiben deutsch | Karte „Code nur Englisch“, Abnahme f-c12d685c B2 |
 | 22.12.2026 | CI von `ekg-ios` liest `ekg-karoo` über einen nur lesenden Deploy-Key (Secret `KAROO_DEPLOY_KEY`, Variable `KAROO_KEY_SET`); Einrichtung steht in `ekg-ios/README.md`, bis dahin werden die Jobs übersprungen | Linos Ja (Frage EF865508); der Auto-Modus blockiert die Einrichtung durch Agenten, muss Lino ausführen |
+| 22.12.2026 | Fehlermeldungen der E2E-Tests in `ekg-ios` auf Englisch (eff3078); die geprüften App-Texte bleiben deutsch | Abnahme f-c12d685c, Nachforderung 2 |
