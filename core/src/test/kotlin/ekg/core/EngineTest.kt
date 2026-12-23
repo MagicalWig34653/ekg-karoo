@@ -83,7 +83,7 @@ class EngineTest {
         assertEquals("Kein Signal vom Gurt, schon 12 s.", f.headline)
         assertNull(f.contact)
         assertTrue(f.detail!!.contains("Versuch "), f.detail)
-        assertEquals("1 (läuft, 0:12)", f.gapText)
+        assertEquals("1 (läuft, 12 s)", f.gapText)
     }
 
     @Test fun `schlechter Kontakt nach dem Pruefen`() {
@@ -186,5 +186,85 @@ class EngineTest {
         val e = EkgEngine(dir, { now }, { settings }, { silent }, { free }, { "Beispielgurt" })
         e.rideState(Ride.RECORDING); e.run(15)
         assertEquals("unbekannt", e.field().batteryText)
+    }
+
+    /** What the field shows apart from the running clock. */
+    private fun EkgEngine.shown() = field().copy(title = "", savedText = null, elapsedMs = null)
+
+    @Test fun `a running recording changes nothing in the field but the clock`() {
+        val e = engine()
+        e.rideState(Ride.RECORDING); e.run(20)
+        val first = e.shown()
+        assertEquals("alle 5 s gesichert", first.savedSteady)
+        repeat(600) { e.run(1); assertEquals(first, e.shown()) }
+        assertEquals(620_000L, e.field().elapsedMs)
+    }
+
+    @Test fun `a long outage changes the field once a minute`() {
+        outages = listOf(20_000L..4_000_000L)
+        val e = engine()
+        e.rideState(Ride.RECORDING); e.run(200)
+        val texts = HashSet<Pair<String, String>>()
+        repeat(300) { e.run(1); texts += e.field().let { it.headline to it.gapText } }
+        assertTrue(texts.size <= 6, "$texts")
+        assertEquals("Kein Signal vom Gurt, schon 8 min.", e.field().headline)
+    }
+
+    @Test fun `without a signal the field does not claim to save`() {
+        outages = listOf(20_000L..60_000L)
+        val e = engine()
+        e.rideState(Ride.RECORDING); e.run(3)
+        assertEquals("gesichert wird schon", e.field().savedSteady)
+        e.run(30)
+        assertNull(e.field().savedSteady)
+    }
+
+    @Test fun `the live strip leaves a gap empty instead of joining both ends`() {
+        outages = listOf(20_000L..22_000L)
+        val e = engine()
+        e.rideState(Ride.RECORDING); e.run(26)
+        val live = e.recentSamples(10)
+        assertEquals(1300, live.size)
+        val missing = live.count { it == JournalContents.MISSING }
+        assertTrue(missing in 200..600, "$missing missing values")
+        val ref = EcgSimulator(7, noiseUv = noise).next(26 * 130)
+        live.forEachIndexed { i, v -> if (v != JournalContents.MISSING) assertEquals(ref[26 * 130 - 1300 + i], v) }
+        assertEquals(0, countBeats(live, 130), "no beat count across a gap")
+    }
+
+    @Test fun `markers of the last seconds are on the live strip`() {
+        val e = engine()
+        e.rideState(Ride.RECORDING); e.run(20)
+        e.marker(MarkerSource.FIELD_TAP); e.run(4); e.marker(MarkerSource.FIELD_TAP); e.run(1)
+        val live = e.recentStrip(6)
+        assertEquals(6 * 130, live.samples.size)
+        assertEquals(listOf(130 to 1, 5 * 130 to 2), live.markers)
+        e.run(3)
+        assertEquals(listOf(2 * 130 to 2), e.recentStrip(6).markers)
+    }
+
+    @Test fun `without room the ride goes on, the recording follows as soon as there is room`() {
+        val e = engine()
+        dir.deleteRecursively(); dir.writeText("a file where the folder should be")
+        e.rideState(Ride.RECORDING); e.run(3)
+        assertNull(e.activeId)
+        assertTrue(e.waiting)
+        assertEquals("Speichern geht gerade nicht.", e.field().headline)
+        dir.delete(); e.run(6)
+        assertNotNull(e.activeId)
+        assertFalse(e.waiting)
+        e.run(20)
+        e.rideState(Ride.IDLE)
+        assertEquals(RecordingState.COMPLETE, e.store.list().single().state)
+    }
+
+    @Test fun `a ride that ends without room leaves nothing waiting`() {
+        val e = engine()
+        dir.deleteRecursively(); dir.writeText("a file where the folder should be")
+        e.rideState(Ride.RECORDING); e.run(3)
+        e.rideState(Ride.IDLE)
+        dir.delete(); e.run(20)
+        assertNull(e.activeId)
+        assertFalse(e.waiting)
     }
 }

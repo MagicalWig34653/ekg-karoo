@@ -256,7 +256,7 @@ class E2eTest {
     }
 
     @Test fun e_vorschau() {
-        app.engine.startManual()
+        app.act("start")
         Thread.sleep(12_000)
         val a = start("preview")
         see("EKG-Vorschau"); shot("B18-vorschau")
@@ -317,6 +317,76 @@ class E2eTest {
         finish(a)
     }
 
+    /**
+     * A whole ride with an H10: choose it, check the contact, record while the Karoo shows the field, lose the strap, switch
+     * the screen off, set a marker, end the ride, export, compare. Only the radio is replayed, everything behind it is real.
+     */
+    @Test fun h_fahrtMitH10() {
+        val strap = ReplayedH10(app)
+        val real = app.h10At
+        app.h10At = { strap.strap }
+        try { rideWithH10(strap) } finally { app.h10At = real; app.prefs.strapAddress = null; app.rideState(Ride.IDLE) }
+    }
+
+    private fun rideWithH10(strap: ReplayedH10) {
+        for (p in listOf("BLUETOOTH_SCAN", "BLUETOOTH_CONNECT")) shell("pm grant ${app.packageName} android.permission.$p")
+        app.testStraps = mapOf("00:11:22:33:44:55" to "Polar H10 7A3F2B21")
+        var a = start("sensor")
+        see("Polar H10 7A3F2B21"); tap("Verbinden")
+        see("Herzschläge erkannt"); shot("B40-h10-kontakt")
+        finish(a)
+
+        val host = instr.startActivitySync(
+            Intent(app, FieldHostActivity::class.java).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK),
+        ) as FieldHostActivity
+        val karoo = KarooHost(app) { views -> instr.runOnMainSync { host.showField(views, true) } }
+        karoo.show(big = true)
+        await("Feld kommt an") { karoo.updates > 0 }
+        see("Polar H10 bereit")
+        app.rideState(Ride.RECORDING)
+        await("Kontakt gut im Feld", 30_000) { nodes("Kontakt gut").isNotEmpty() }
+        Thread.sleep(8000)
+        shot("B41-h10-fahrt")
+        karoo.press("marker")
+        await("Marker gesetzt") { app.engine.field().markerText.startsWith("1 Marker") }
+
+        strap.loseLink(8000)
+        await("Gurt weg im Feld") { nodes("Kein Signal vom Gurt").isNotEmpty() }
+        shot("B42-h10-gurt-weg")
+        await("wieder da", 40_000) { app.engine.field().kind == FieldKind.RUNNING }
+
+        // screen off: goes on recording, draws nothing
+        shell("input keyevent KEYCODE_SLEEP")
+        await("Bildschirm aus") { !app.screenOn }
+        Thread.sleep(1500)
+        val before = karoo.updates
+        val sent = strap.sent
+        Thread.sleep(15_000)
+        assertEquals(before, karoo.updates, "bei dunklem Bildschirm wird nichts gezeichnet")
+        assertTrue(strap.sent > sent + 1500, "der Gurt sendet weiter")
+        shell("input keyevent KEYCODE_WAKEUP"); shell("wm dismiss-keyguard")
+        await("Feld wieder frisch") { karoo.updates > before }
+        assertEquals(1, app.engine.field().gapText.substringBefore(' ').toInt(), "nur die eine echte Lücke")
+
+        app.rideState(Ride.IDLE)
+        karoo.close()
+        finish(host)
+        val s = app.engine.store.list().single()
+        assertEquals("Polar H10", s.strap)
+        assertEquals(RecordingState.COMPLETE, s.state)
+        assertEquals(1, s.markerCount)
+        assertTrue(s.gapSeconds in 6.0..14.0, "Lücke ${s.gapSeconds} s")
+
+        a = start("list")
+        tap("Polar H10"); see("Per USB exportieren"); shot("B43-h10-detail")
+        tap("Per USB exportieren"); see("Exportiert")
+        val csv = exportDir.listFiles()!!.single { it.name.endsWith("_H10.csv") }
+        val values = csv.readLines().dropWhile { !it.first().isDigit() }.map { it.split(',', ';').last() }.filter { it.isNotEmpty() && it != "0" }
+        assertTrue(values.size > strap.received * 0.95, "${values.size} von ${strap.received} Werten im Export")
+        finish(a)
+        await("Gurt darf schlafen", 90_000) { strap.closed && !app.ticking }
+    }
+
     private fun scrollDown() {
         fun find(n: AccessibilityNodeInfo?): AccessibilityNodeInfo? = when {
             n == null -> null
@@ -329,7 +399,8 @@ class E2eTest {
 
     /** Echter HTTP-Abruf gegen einen Server im Testprozess: ohne Adresse, neue Version, aktuell, nicht erreichbar. */
     @Test fun g_updates() {
-        var code = 3
+        val next = BuildConfig.VERSION_CODE + 1
+        var code = next
         val server = ServerSocket(0)
         thread(isDaemon = true) {
             while (!server.isClosed) runCatching {
@@ -351,9 +422,9 @@ class E2eTest {
 
         app.prefs.manifestUrl = url
         a = start("list") // die App sucht selbst, ohne Tippen
-        see("Neue Version 0.3 verfügbar"); shot("B30-liste-update")
-        tap("Neue Version 0.3 verfügbar"); see("Installiert: 0.2"); shot("B29-update-verfuegbar")
-        code = 2
+        see("Neue Version 0.$next verfügbar"); shot("B30-liste-update")
+        tap("Neue Version 0.$next verfügbar"); see("Installiert: ${BuildConfig.VERSION_NAME}"); shot("B29-update-verfuegbar")
+        code = BuildConfig.VERSION_CODE
         scrollDown(); tap("Nach neuer Version suchen")
         see("neueste Version"); scrollDown(); shot("B33-version-aktuell")
         server.close()

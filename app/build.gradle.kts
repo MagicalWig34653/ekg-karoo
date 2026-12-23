@@ -7,10 +7,10 @@ android {
         applicationId = "de.ekgkaroo"
         minSdk = 30
         targetSdk = 31 // Karoo 3: Android 12
-        // bei jeder Version hochzählen: der Karoo und die App vergleichen diese Zahl
-        versionCode = 2
-        versionName = "0.2"
-        // Adresse der manifest.json; leer, bis Lino eine öffentliche Ablage freigibt (-Pekg.manifestUrl=https://…)
+        // increase with every version: the Karoo and the app itself compare this number
+        versionCode = 3
+        versionName = "0.3"
+        // where to look for a newer version (tools/release.sh sets it); empty = this build never goes online
         val manifestUrl = providers.gradleProperty("ekg.manifestUrl").getOrElse("")
         manifestPlaceholders["manifestUrl"] = manifestUrl
         buildConfigField("String", "MANIFEST_URL", "\"$manifestUrl\"")

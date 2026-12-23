@@ -81,10 +81,21 @@ object Exporter {
         return ExportResult(finals[0], finals[1], finals[2], finals[3])
     }
 
-    private fun sha256(f: File): String =
-        MessageDigest.getInstance("SHA-256").digest(f.readBytes()).joinToString("") { "%02x".format(it) }
+    /** In pieces: the CSV of a day's ride does not fit into the memory of the Karoo. */
+    private fun sha256(f: File): String {
+        val md = MessageDigest.getInstance("SHA-256")
+        f.inputStream().use { input ->
+            val buf = ByteArray(1 shl 16)
+            while (true) { val n = input.read(buf); if (n < 0) break; md.update(buf, 0, n) }
+        }
+        return md.digest().joinToString("") { "%02x".format(it) }
+    }
 
-    private fun t6(index: Long, rate: Int) = String.format(Locale.ROOT, "%.6f", index.toDouble() / rate)
+    /** `index / rate` in seconds with six decimals. By hand: a long ride has millions of lines and String.format is slow. */
+    internal fun t6(index: Long, rate: Int): String {
+        val micros = (index * 1_000_000 + rate / 2) / rate
+        return "${micros / 1_000_000}.${(micros % 1_000_000).toString().padStart(6, '0')}"
+    }
 
     private fun csv(w: BufferedWriter, c: JournalContents, rate: Int) {
         w.write("index,t_s,uv\n")

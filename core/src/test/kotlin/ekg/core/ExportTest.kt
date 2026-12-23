@@ -175,4 +175,9 @@ class ExportTest {
         val w = JournalWriter.create(f, 130, 0); w.appendSamples(0, ShortArray(10)) // offen
         assertFailsWith<ExportException> { Exporter.export(f, dir(), "x") }
     }
+
+    @Test fun `times in the CSV are rounded like String format`() {
+        for (i in 0L..20_000L) assertEquals(String.format(java.util.Locale.ROOT, "%.6f", i / 130.0), Exporter.t6(i, 130))
+        assertEquals("86400.000000", Exporter.t6(86_400L * 130, 130))
+    }
 }

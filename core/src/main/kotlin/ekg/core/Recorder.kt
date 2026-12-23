@@ -86,7 +86,8 @@ class Recorder(
     @Synchronized fun stop(reason: CloseReason) {
         if (stopped) return
         flushAll()
-        try { writer.close(reason) } catch (e: IOException) { writeError = true } // Datei bleibt offen und wird gerettet
+        // with values still unsaved there is no clean end: the file stays open and gets marked as recovered
+        if (!writeError) try { writer.close(reason) } catch (e: IOException) { writeError = true }
         stopped = true
     }
 

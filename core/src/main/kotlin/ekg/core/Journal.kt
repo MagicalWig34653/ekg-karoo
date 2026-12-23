@@ -1,6 +1,7 @@
 package ekg.core
 
 import java.io.File
+import java.io.IOException
 import java.io.RandomAccessFile
 import java.nio.ByteBuffer
 import java.util.zip.CRC32
@@ -65,7 +66,7 @@ interface JournalSink {
     fun close(reason: CloseReason)
 }
 
-class JournalWriter private constructor(private val raf: RandomAccessFile) : JournalSink {
+class JournalWriter internal constructor(private val raf: RandomAccessFile) : JournalSink {
     private var closed = false
 
     companion object {
@@ -74,7 +75,11 @@ class JournalWriter private constructor(private val raf: RandomAccessFile) : Jou
             val raf = RandomAccessFile(file, "rw")
             raf.setLength(0)
             val w = JournalWriter(raf)
-            w.write(JournalFormat.header(sampleRateHz, startEpochMs))
+            try { w.write(JournalFormat.header(sampleRateHz, startEpochMs)) } catch (e: IOException) {
+                raf.close()
+                file.delete() // without a header nobody could read it
+                throw e
+            }
             return w
         }
 
@@ -89,8 +94,15 @@ class JournalWriter private constructor(private val raf: RandomAccessFile) : Jou
     /** Ein Block wird mit einem einzigen Schreibaufruf geschrieben und danach auf den Speicher gezwungen. */
     @Synchronized private fun write(bytes: ByteArray) {
         check(!closed) { "Journal geschlossen" }
-        raf.write(bytes)
-        raf.fd.sync()
+        val at = raf.filePointer
+        try {
+            raf.write(bytes)
+            raf.fd.sync()
+        } catch (e: IOException) {
+            // half a block would end the readable part: everything written later would be lost
+            runCatching { raf.seek(at); raf.setLength(at) }
+            throw e
+        }
     }
 
     override fun appendSamples(firstIndex: Long, values: ShortArray) {
@@ -126,6 +138,38 @@ class JournalContents(
     val fileBytes: Long,
 ) {
     val gapSamples: Long get() = gaps.sumOf { it.nextIndex - it.afterIndex }
+
+    /** Length in samples including gaps. */
+    val sampleCount: Int get() = samples.maxOfOrNull { it.firstIndex + it.values.size }?.toInt() ?: 0
+
+    /** Excerpt for display: [count] values from [from] on, missing ones as [MISSING]. */
+    fun window(from: Int, count: Int): ShortArray {
+        val out = ShortArray(count) { MISSING }
+        for (b in samples) {
+            val first = maxOf(from.toLong(), b.firstIndex)
+            val end = minOf(from.toLong() + count, b.firstIndex + b.values.size)
+            for (i in first until end) out[(i - from).toInt()] = b.values[(i - b.firstIndex).toInt()]
+        }
+        return out
+    }
+
+    /**
+     * Lowest and highest value for each of [columns] equal slices of the whole recording (overview strip), as pairs
+     * `[low, high, low, high, …]`; a slice without values is [MISSING].
+     */
+    fun envelope(columns: Int): ShortArray {
+        val out = ShortArray(columns * 2) { MISSING }
+        val total = sampleCount
+        for (b in samples) b.values.forEachIndexed { i, v ->
+            val c = ((b.firstIndex + i) * columns / total).toInt() * 2
+            if (out[c] == MISSING || v < out[c]) out[c] = v
+            if (out[c + 1] == MISSING || v > out[c + 1]) out[c + 1] = v
+        }
+        return out
+    }
+
+    /** No value here. Never drawn, never counted; a real value is at least -32767. */
+    companion object { const val MISSING = Short.MIN_VALUE }
 }
 
 object JournalReader {

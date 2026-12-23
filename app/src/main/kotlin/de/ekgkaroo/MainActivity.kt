@@ -5,10 +5,11 @@ import android.annotation.SuppressLint
 import android.app.Activity
 import android.app.AlertDialog
 import android.app.Dialog
-import android.bluetooth.BluetoothDevice
 import android.bluetooth.BluetoothManager
+import android.bluetooth.BluetoothProfile
 import android.bluetooth.le.ScanCallback
 import android.bluetooth.le.ScanResult
+import android.bluetooth.le.ScanSettings
 import android.content.Intent
 import android.content.pm.PackageManager
 import android.net.Uri
@@ -47,6 +48,8 @@ import kotlin.concurrent.thread
 
 private const val NOT_MEDICAL = "Kein Medizinprodukt. Keine Diagnose, kein Ersatz für ärztliche Untersuchung. Bei Beschwerden zum Arzt."
 
+private const val SCAN_MS = 10_000L
+
 class MainActivity : Activity() {
     private val app get() = application as App
     private val engine get() = app.engine
@@ -58,8 +61,11 @@ class MainActivity : Activity() {
     private var scroller: ScrollView? = null
     private var shown = ""
     private var previewUntil = 0L
-    private val found = LinkedHashMap<String, String>() // Adresse -> Name
+    private val found = LinkedHashMap<String, String>() // address to name
     private var scanUntil = 0L
+    private var scanFailed = false
+    /** Pages with a live signal keep the strap connected. */
+    private val looking: () -> Unit = { runOnUiThread { live?.invoke() } }
 
     private val ticker = object : Runnable {
         override fun run() {
@@ -96,6 +102,7 @@ class MainActivity : Activity() {
 
     override fun onPause() {
         handler.removeCallbacks(ticker)
+        app.removeViewer(looking)
         app.updates.onChange = null
         stopScan()
         super.onPause()
@@ -120,6 +127,7 @@ class MainActivity : Activity() {
     /** Seite neu aufbauen: Inhalt oben scrollbar, unten die drei Reiter. */
     private fun show() {
         dialog?.dismiss(); dialog = null
+        if (screen == "contact" || screen == "preview") app.addViewer(looking) else app.removeViewer(looking)
         // beim Neuzeichnen derselben Seite an der Stelle bleiben
         val y = if (shown == screen) scroller?.scrollY ?: 0 else 0
         shown = screen
@@ -278,7 +286,7 @@ class MainActivity : Activity() {
     // --- USB-Export ---
 
     private fun export(s: RecordingSummary) {
-        val name = DateTimeFormatter.ofPattern("yyyy-MM-dd_HHmm").withZone(ZoneId.systemDefault())
+        val name = DateTimeFormatter.ofPattern("yyyy-MM-dd_HHmmss").withZone(ZoneId.systemDefault())
             .format(Instant.ofEpochMilli(s.startEpochMs)) + if (s.strap == "Polar H10") "_H10" else "_Beispiel"
         val out = File(Environment.getExternalStoragePublicDirectory(Environment.DIRECTORY_DOCUMENTS), "EKG")
         screen = "exporting"
@@ -351,24 +359,42 @@ class MainActivity : Activity() {
     private val scan = object : ScanCallback() {
         @SuppressLint("MissingPermission")
         override fun onScanResult(type: Int, result: ScanResult) {
-            val name = result.device.name ?: result.scanRecord?.deviceName ?: return
-            if (name.startsWith("Polar H10") && found.put(result.device.address, name) == null && screen == "sensor") show()
+            if (offer(result.device.address, result.scanRecord?.deviceName ?: result.device.name) && screen == "sensor") show()
+        }
+        override fun onScanFailed(errorCode: Int) {
+            Log.w("EKG", "Scan failed with $errorCode")
+            scanFailed = true
+            stopScan()
+            if (screen == "sensor") show()
         }
     }
+
+    private fun offer(address: String, name: String?) = name?.startsWith("Polar H10") == true && found.put(address, name) == null
 
     @SuppressLint("MissingPermission")
     private fun startScan() {
         found.clear()
         found.putAll(app.testStraps)
-        scanUntil = System.currentTimeMillis() + 10_000
-        try { bluetooth()?.bluetoothLeScanner?.startScan(scan) } catch (e: SecurityException) { Log.w("EKG", "Suche", e) }
+        scanFailed = false
+        scanUntil = System.currentTimeMillis() + SCAN_MS
+        try {
+            // a strap that is already connected (e.g. as heart rate sensor of the Karoo) may not advertise any more
+            val manager = getSystemService(BluetoothManager::class.java)
+            for (d in manager.getConnectedDevices(BluetoothProfile.GATT)) offer(d.address, d.name)
+            manager.adapter.bluetoothLeScanner?.startScan(null,
+                ScanSettings.Builder().setScanMode(ScanSettings.SCAN_MODE_LOW_LATENCY).build(), scan)
+            handler.postDelayed(endOfScan, SCAN_MS)
+        } catch (e: SecurityException) { Log.w("EKG", "Scan", e) }
     }
+
+    private val endOfScan = Runnable { stopScan() }
 
     @SuppressLint("MissingPermission")
     private fun stopScan() {
         if (scanUntil == 0L) return
         scanUntil = 0
-        try { bluetooth()?.bluetoothLeScanner?.stopScan(scan) } catch (e: SecurityException) { Log.w("EKG", "Suche", e) }
+        handler.removeCallbacks(endOfScan)
+        try { bluetooth()?.bluetoothLeScanner?.stopScan(scan) } catch (e: SecurityException) { Log.w("EKG", "Scan", e) }
     }
 
     override fun onRequestPermissionsResult(code: Int, permissions: Array<String>, results: IntArray) {
@@ -405,7 +431,7 @@ class MainActivity : Activity() {
                 button("Recht geben") { requestPermissions(btPermissions, 1) }
             }
             else -> {
-                if (scanUntil == 0L && found.isEmpty()) startScan()
+                if (scanUntil == 0L && found.isEmpty() && !scanFailed) startScan()
                 val status = text("", 12f, R.color.muted)
                 fun searching() = System.currentTimeMillis() < scanUntil
                 for ((address, name) in found) card(if (address == app.prefs.strapAddress) R.drawable.card_rec else R.drawable.card) {
@@ -415,7 +441,8 @@ class MainActivity : Activity() {
                 }
                 val none = card(R.drawable.card_warn) {
                     text("Kein Gurt gefunden", 15f, R.color.warn, bold = true)
-                    text("Gurt anlegen und Elektroden anfeuchten, er schaltet erst am Körper ein. Andere gekoppelte Geräte trennen.", top = 4)
+                    text(if (scanFailed) "Die Suche ließ sich nicht starten. Bluetooth aus- und wieder einschalten, dann noch einmal suchen."
+                        else "Gurt anlegen und Elektroden anfeuchten, er schaltet erst am Körper ein. Andere gekoppelte Geräte trennen.", top = 4)
                     button("Noch einmal suchen", Button.SECONDARY) { startScan(); show() }
                 }
                 live = {

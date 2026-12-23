@@ -119,6 +119,15 @@ class RecorderResilienceTest {
         override fun close(reason: CloseReason) { closed = true }
     }
 
+    @Test fun `unsaved values leave no clean end behind`() {
+        val sink = Flaky(failFirst = 100)
+        val rec = Recorder(sink)
+        rec.feed(0, ShortArray(100))
+        rec.stop(CloseReason.NORMAL)
+        assertTrue(rec.writeError)
+        assertFalse(sink.closed, "a closed file would claim to be complete")
+    }
+
     @Test fun `Schreibfehler verliert nichts und wird nachgeholt`() {
         val sink = Flaky(failFirst = 2)
         val rec = Recorder(sink)

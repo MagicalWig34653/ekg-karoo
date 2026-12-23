@@ -1,6 +1,7 @@
 package ekg.core
 
 import java.io.File
+import java.io.IOException
 
 enum class RecordingState { COMPLETE, RECOVERED, OPEN, DAMAGED, UNREADABLE }
 
@@ -73,7 +74,8 @@ class RecordingStore(private val dir: File) {
             if (id in exclude) continue
             val s = summarize(f).first
             if (s.state != RecordingState.OPEN && s.state != RecordingState.DAMAGED) continue
-            if (Journal.recover(f).changed) done += id
+            // without room for the end it stays open until the next time
+            try { if (Journal.recover(f).changed) done += id } catch (e: IOException) { continue }
         }
         return done
     }

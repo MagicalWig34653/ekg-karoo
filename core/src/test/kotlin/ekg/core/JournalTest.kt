@@ -91,4 +91,45 @@ class JournalTest {
         val f = tmp(); f.writeBytes(ByteArray(40) { 1 })
         assertFailsWith<JournalException> { Journal.recover(f) }
     }
+
+    @Test fun `excerpt and overview show gaps as missing values`() {
+        val f = File.createTempFile("ekgwin", ".journal")
+        val w = JournalWriter.create(f, 130, 0)
+        w.appendSamples(0, shortArrayOf(1, 2, 3))
+        w.appendSamples(6, shortArrayOf(7, 8))
+        w.close(CloseReason.NORMAL)
+        val c = JournalReader.read(f)
+        val gap = JournalContents.MISSING
+        assertEquals(8, c.sampleCount)
+        assertContentEquals(shortArrayOf(2, 3, gap, gap, gap, 7, 8, gap), c.window(1, 8))
+        assertContentEquals(shortArrayOf(1, 2, 3, 3, gap, gap, 7, 8), c.envelope(4))
+        assertContentEquals(shortArrayOf(gap, 1), c.window(-1, 2))
+    }
+
+    /** Storage that fills up in the middle of a block. */
+    private class FullStorage(file: File) : java.io.RandomAccessFile(file, "rw") {
+        var full = false
+        override fun write(b: ByteArray) {
+            if (!full) return super.write(b)
+            super.write(b, 0, b.size / 2)
+            throw java.io.IOException("full")
+        }
+    }
+
+    @Test fun `half a block on full storage does not cost what is written later`() {
+        val f = tmp()
+        JournalWriter.create(f, 130, 0).close(CloseReason.NORMAL)
+        val raf = FullStorage(f)
+        raf.setLength(JournalFormat.header(130, 0).size.toLong()); raf.seek(raf.length())
+        val w = JournalWriter(raf)
+        w.appendSamples(0, ShortArray(10) { 1 })
+        raf.full = true
+        assertFailsWith<java.io.IOException> { w.appendSamples(10, ShortArray(10) { 2 }) }
+        raf.full = false
+        w.appendSamples(10, ShortArray(10) { 2 })
+        w.close(CloseReason.NORMAL)
+        val c = JournalReader.read(f)
+        assertEquals(JournalStatus.COMPLETE, c.status)
+        assertEquals(20, c.samples.sumOf { it.values.size })
+    }
 }

@@ -1,6 +1,7 @@
 package ekg.core
 
 import java.io.File
+import java.io.IOException
 import java.time.Instant
 import java.time.ZoneOffset
 import java.time.format.DateTimeFormatter
@@ -38,19 +39,26 @@ class RecordingSession(
     private var armedAt = 0L
     private var stoppedAt = 0L
 
+    /** The last start failed because nothing could be written (e.g. storage full). */
+    var startFailed = false
+        private set
+
     val savedSamples: Long @Synchronized get() = recorder?.savedSamples ?: 0
     val paused: Boolean @Synchronized get() = recorder?.paused ?: false
 
     private fun begin() {
         dir.mkdirs()
-        startEpochMs = clock()
-        val base = NAME.format(Instant.ofEpochMilli(startEpochMs))
+        val startedAt = clock()
+        val base = NAME.format(Instant.ofEpochMilli(startedAt))
         var n = 1
         var name = base
         while (File(dir, "$name.journal").exists()) name = "$base-${++n}"
+        val writer = try { JournalWriter.create(File(dir, "$name.journal"), sampleRateHz, startedAt) }
+            catch (e: IOException) { startFailed = true; return }
+        startFailed = false
+        startEpochMs = startedAt
         id = name
-        recorder = Recorder(JournalWriter.create(File(dir, "$name.journal"), sampleRateHz, startEpochMs),
-            sampleRateHz, stopOnManualPause = stopOnManualPause)
+        recorder = Recorder(writer, sampleRateHz, stopOnManualPause = stopOnManualPause)
         state = SessionState.RECORDING
     }
 
