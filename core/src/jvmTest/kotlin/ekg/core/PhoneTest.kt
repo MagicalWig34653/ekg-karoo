@@ -121,10 +121,10 @@ class PhoneTest {
         // the link is up: subscribing may take long, iOS asks for pairing the first time
         radio.connecting = false
         strap.onLinked(now + 3_600_000)
-        assertFalse(strap.connect(now + 3_630_000))
+        assertFalse(strap.connect(now + 3_620_000))
         assertEquals(0, radio.closed)
         strap.onStreaming()
-        assertTrue(strap.connect(now + 3_631_000))
+        assertTrue(strap.connect(now + 3_621_000))
     }
 
     @Test fun `a link that never starts to stream is rebuilt`() {
@@ -132,9 +132,9 @@ class PhoneTest {
         val strap = H10Strap(radio)
         strap.connect(now)
         strap.onLinked(now + 2_000)
-        strap.connect(now + 40_000)
+        strap.connect(now + 26_000)
         assertEquals(0, radio.closed)
-        strap.connect(now + 48_000)
+        strap.connect(now + 27_000)
         assertEquals(1, radio.closed)
         assertEquals(2, radio.opened)
     }

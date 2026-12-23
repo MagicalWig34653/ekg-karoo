@@ -100,8 +100,8 @@ class H10Strap(private val radio: H10Radio) : StrapAdapter {
     fun onStreaming() = locked(inbox) { streaming = true; lost = false; lastDataAt = -1 }
 
     /** Message on the control channel: only the strap's answer tells whether the ECG really runs. */
-    fun onControl(data: ByteArray) {
-        when (PolarPmd.parseControl(data)) {
+    fun onControl(data: ByteArray): PolarPmd.Control? = PolarPmd.parseControl(data).also {
+        when (it) {
             PolarPmd.Control.STARTED -> onStreaming()
             PolarPmd.Control.REFUSED, PolarPmd.Control.STOPPED -> onLost()
             null -> {}
@@ -119,7 +119,7 @@ class H10Strap(private val radio: H10Radio) : StrapAdapter {
 
     /**
      * Baut die Verbindung nebenläufig auf; true, sobald Werte kommen können. Ohne Antwort neu: nach 10 s, bei stehender
-     * Verbindung nach 45 s (the first subscription can wait for the pairing dialog).
+     * Verbindung nach 25 s (the first subscription can wait for the pairing dialog).
      */
     override fun connect(nowMs: Long): Boolean {
         if (streaming) return true
@@ -153,7 +153,7 @@ class H10Strap(private val radio: H10Radio) : StrapAdapter {
 
     private companion object {
         const val ANSWER_MS = 10_000L
-        const val SETUP_MS = 45_000L
+        const val SETUP_MS = 25_000L
         /** The H10 sends a packet about every 0.6 s, also with bad contact. */
         const val SILENCE_MS = 10_000L
     }
