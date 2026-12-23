@@ -6,7 +6,7 @@ import kotlin.test.*
 class JournalTest {
     private fun tmp(): File = File.createTempFile("ekg", ".journal").also { it.delete(); it.deleteOnExit() }
 
-    @Test fun `Rundlauf Kopf Blocks Marker Ende`() {
+    @Test fun `round trip of header, blocks, marker and end`() {
         val f = tmp()
         val w = JournalWriter.create(f, sampleRateHz = 130, startEpochMs = 1_700_000_000_000L)
         w.appendSamples(0, shortArrayOf(1, -2, 3))
@@ -22,7 +22,7 @@ class JournalTest {
         assertEquals(CloseReason.NORMAL, c.closeReason)
     }
 
-    @Test fun `Luecke bleibt als Indexsprung sichtbar`() {
+    @Test fun `a gap stays visible as a jump in the index`() {
         val f = tmp()
         val w = JournalWriter.create(f, 130, 0)
         w.appendSamples(0, ShortArray(10))
@@ -33,15 +33,15 @@ class JournalTest {
         assertEquals(20, c.samples.sumOf { it.values.size })
     }
 
-    @Test fun `Datei ohne Ende ist offen`() {
+    @Test fun `a file without an end is open`() {
         val f = tmp()
         val w = JournalWriter.create(f, 130, 0)
         w.appendSamples(0, ShortArray(5))
-        // kein close: Absturz
+        // no close: crash
         assertEquals(JournalStatus.OPEN, JournalReader.read(f).status)
     }
 
-    @Test fun `kaputte Pruefsumme wird erkannt`() {
+    @Test fun `a broken checksum is detected`() {
         val f = tmp()
         val w = JournalWriter.create(f, 130, 0)
         w.appendSamples(0, ShortArray(50) { it.toShort() })
@@ -53,7 +53,7 @@ class JournalTest {
         assertEquals(JournalStatus.DAMAGED, JournalReader.read(f).status)
     }
 
-    @Test fun `Rettung nach Abschneiden an jeder Stelle ergibt heile Datei mit Vorsprung`() {
+    @Test fun `recovery after truncation at any spot gives an intact file with a growing prefix`() {
         val ref = tmp()
         val w = JournalWriter.create(ref, 130, 5)
         repeat(4) { w.appendSamples(it * 100L, ShortArray(100) { i -> (it * 100 + i).toShort() }) }
@@ -68,16 +68,16 @@ class JournalTest {
             assertEquals(JournalStatus.COMPLETE, c.status, "cut=$cut")
             assertEquals(CloseReason.RECOVERED, c.closeReason, "cut=$cut")
             val n = c.samples.sumOf { it.values.size }
-            assertTrue(n >= lastCount, "monoton bei cut=$cut")
+            assertTrue(n >= lastCount, "monotonic at cut=$cut")
             lastCount = n
-            // alle gelesenen Werte stimmen mit dem Original
+            // all values read match the original
             c.samples.forEach { b -> b.values.forEachIndexed { i, v -> assertEquals((b.firstIndex + i).toShort(), v) } }
             assertTrue(r.discardedBytes >= 0)
         }
         assertEquals(400, lastCount)
     }
 
-    @Test fun `Rettung an sauberer Datei aendert nichts`() {
+    @Test fun `recovering a clean file changes nothing`() {
         val f = tmp()
         val w = JournalWriter.create(f, 130, 0)
         w.appendSamples(0, ShortArray(10)); w.close(CloseReason.NORMAL)
@@ -87,7 +87,7 @@ class JournalTest {
         assertContentEquals(before, f.readBytes())
     }
 
-    @Test fun `kaputter Kopf wird nicht gerettet`() {
+    @Test fun `a broken header is not recovered`() {
         val f = tmp(); f.writeBytes(ByteArray(40) { 1 })
         assertFailsWith<JournalException> { Journal.recover(f) }
     }

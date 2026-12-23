@@ -7,15 +7,15 @@
     <uses-permission android:name="android.permission.BLUETOOTH_CONNECT" />
     <uses-permission android:name="android.permission.WAKE_LOCK" />
 
-    <!-- nur für die Update-Prüfung: ein Abruf der eingestellten manifest.json, nichts wird gesendet -->
+    <!-- only for the update check: reads the manifest.json of the latest release, sends nothing -->
     <uses-permission android:name="android.permission.INTERNET" />
 
-    <!-- allowBackup=false: Gesundheitsdaten verlassen das Gerät nicht über eine Sicherung -->
+    <!-- allowBackup=false: health data never leaves the device through a backup -->
     <application
         android:name=".App"
         android:allowBackup="false"
         android:dataExtractionRules="@xml/no_backup"
-        android:icon="@drawable/ic_ekg"
+        android:icon="@mipmap/ic_launcher"
         android:label="EKG"
         android:theme="@style/Theme.Ekg">
         <meta-data android:name="io.hammerhead.karooext.MANIFEST_URL" android:value="${manifestUrl}" />

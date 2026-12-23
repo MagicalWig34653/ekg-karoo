@@ -5,10 +5,10 @@ import kotlin.math.abs
 enum class ContactState { CHECKING, GOOD, POOR, NONE }
 
 /**
- * Kontaktampel: in den ersten 10 Sekunden „wird geprüft“ (die Aufzeichnung läuft schon), danach gut oder schlecht
- * nach dem Signal (flache Linie oder starkes Rauschen), „kein Signal“ bei ausbleibenden Daten. Die Meldung bei
- * schlechtem Kontakt kommt höchstens einmal je Aufzeichnung und steht 8 Sekunden. Kein Medizinprodukt: Das ist
- * nur eine Signalgüte-Schätzung, keine Aussage über das Herz.
+ * Contact light: "checking" for the first 10 seconds (the recording is already running), then good or poor
+ * depending on the signal (flat line or strong noise), "no signal" when data stops coming. The poor contact notice
+ * appears at most once per recording and stays for 8 seconds. Not a medical device: this is only an estimate
+ * of signal quality, not a statement about the heart.
  */
 class ContactMonitor(private val sampleRateHz: Int = 130, private val clock: () -> Long) {
     companion object {
@@ -25,7 +25,7 @@ class ContactMonitor(private val sampleRateHz: Int = 130, private val clock: () 
     var lastDataAt = -1L
         private set
     private val buffer = ArrayList<Short>()
-    private val flags = ArrayDeque<Boolean>() // true = Fenster schlecht
+    private val flags = ArrayDeque<Boolean>() // true = bad window
     private var current = ContactState.CHECKING
     private var seen = 0L
     private var noticeShownAt = -1L
@@ -40,7 +40,7 @@ class ContactMonitor(private val sampleRateHz: Int = 130, private val clock: () 
         seen += values.size
         values.forEach { buffer += it }
         val win = sampleRateHz * 2
-        // alle 1 s ein Fenster von 2 s bewerten
+        // every 1 s rate a window of 2 s
         while (buffer.size >= win) {
             flags.addLast(bad(buffer.subList(0, win)))
             while (flags.size > HOLD_WINDOWS) flags.removeFirst()
@@ -76,12 +76,12 @@ class ContactMonitor(private val sampleRateHz: Int = 130, private val clock: () 
 }
 
 class StorageStatus(val freeBytesOrNull: Long?, val low: Boolean, val hoursLeft: Double) {
-    val freeBytes: Long get() = freeBytesOrNull ?: error("unbekannt")
+    val freeBytes: Long get() = freeBytesOrNull ?: error("unknown")
 }
 
-/** Speicherwarnung ab weniger als 500 MB frei. Die Aufzeichnung hat Vorrang: Das hier hält nie etwas an. */
+/** Storage warning below 500 MB free. The recording comes first: this never stops anything. */
 class StorageMonitor(private val freeBytes: () -> Long, private val thresholdBytes: Long = 500_000_000L, private val sampleRateHz: Int = 130) {
-    // 2 Byte je Wert, dazu Blockkopf (9 Byte je 5 s)
+    // 2 bytes per value, plus the block header (9 bytes per 5 s)
     private val bytesPerHour = (sampleRateHz * 2.0 + 9.0 / 5) * 3600
 
     fun status(): StorageStatus = try {

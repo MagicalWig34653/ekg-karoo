@@ -10,7 +10,7 @@ class SessionTest {
         RecordingSession(d, { now }, startMode = mode, stopOnManualPause = manualStop)
     private fun read(d: File, id: String) = JournalReader.read(File(d, "$id.journal"))
 
-    @Test fun `Start mit der Fahrt legt Datei an und zeichnet auf`() {
+    @Test fun `starting with the ride creates a file and records`() {
         val d = dir(); val s = session(d)
         assertEquals(SessionState.IDLE, s.state)
         s.onRideStart()
@@ -21,7 +21,7 @@ class SessionTest {
         assertEquals(now, read(d, s.id!!).startEpochMs)
     }
 
-    @Test fun `Von Hand startet nicht mit der Fahrt`() {
+    @Test fun `manual mode does not start with the ride`() {
         val s = session(mode = StartMode.MANUAL)
         s.onRideStart()
         assertEquals(SessionState.IDLE, s.state)
@@ -29,31 +29,31 @@ class SessionTest {
         assertEquals(SessionState.RECORDING, s.state)
     }
 
-    @Test fun `STOPP braucht ein zweites Tippen`() {
+    @Test fun `STOP needs a second tap`() {
         val d = dir(); val s = session(d)
         s.onRideStart(); s.feed(0, ShortArray(100))
         assertEquals(StopResult.ARMED, s.stopTap())
         assertEquals(SessionState.STOP_ARMED, s.state)
-        s.feed(100, ShortArray(100))                  // zeichnet weiter
+        s.feed(100, ShortArray(100))                  // keeps recording
         assertEquals(StopResult.STOPPED, s.stopTap())
         assertEquals(SessionState.STOPPED_RESUMABLE, s.state)
     }
 
-    @Test fun `erstes Tippen verfaellt nach der Wartezeit`() {
+    @Test fun `the first tap expires after the waiting time`() {
         val s = session(); s.onRideStart()
         s.stopTap()
         now += RecordingSession.ARM_WINDOW_MS + 1; s.tick()
         assertEquals(SessionState.RECORDING, s.state)
-        assertEquals(StopResult.ARMED, s.stopTap())   // wieder von vorn, nicht sofort gestoppt
+        assertEquals(StopResult.ARMED, s.stopTap())   // from the beginning again, not stopped at once
     }
 
-    @Test fun `Weiter aufzeichnen innerhalb 5 Minuten in derselben Datei mit sichtbarer Luecke`() {
+    @Test fun `resuming within 5 minutes goes into the same file with a visible gap`() {
         val d = dir(); val s = session(d); s.onRideStart()
         s.feed(0, ShortArray(650)); s.stopTap(); s.stopTap()
         val id = s.id!!
-        // Datei bleibt offen (absturzsicher), kein Ende geschrieben
+        // the file stays open (crash safe), no end written
         assertEquals(JournalStatus.OPEN, read(d, id).status)
-        s.feed(650, ShortArray(130))                  // in der Stopp-Zeit verworfen
+        s.feed(650, ShortArray(130))                  // discarded while stopped
         now += 4 * 60_000
         assertTrue(s.resume())
         assertEquals(SessionState.RECORDING, s.state)
@@ -66,7 +66,7 @@ class SessionTest {
         assertEquals(650 + 130, c.samples.sumOf { it.values.size })
     }
 
-    @Test fun `nach 5 Minuten wird die Aufzeichnung abgeschlossen und Weiter geht nicht mehr`() {
+    @Test fun `after 5 minutes the recording is closed and cannot be resumed`() {
         val d = dir(); val s = session(d); s.onRideStart()
         s.feed(0, ShortArray(300)); s.stopTap(); s.stopTap()
         now += RecordingSession.RESUME_WINDOW_MS - 1; s.tick()
@@ -78,21 +78,21 @@ class SessionTest {
         assertEquals(JournalStatus.COMPLETE, c.status); assertEquals(CloseReason.NORMAL, c.closeReason)
     }
 
-    @Test fun `Weiter nach Ablauf ohne tick geht ebenfalls nicht`() {
+    @Test fun `resuming after expiry without a tick does not work either`() {
         val s = session(); s.onRideStart(); s.stopTap(); s.stopTap()
         now += RecordingSession.RESUME_WINDOW_MS + 1
         assertFalse(s.resume())
         assertEquals(SessionState.CLOSED, s.state)
     }
 
-    @Test fun `Ende der Fahrt schliesst sofort`() {
+    @Test fun `the end of the ride closes at once`() {
         val d = dir(); val s = session(d); s.onRideStart(); s.feed(0, ShortArray(10))
         s.onRideEnd()
         assertEquals(SessionState.CLOSED, s.state)
         assertEquals(JournalStatus.COMPLETE, read(d, s.id!!).status)
     }
 
-    @Test fun `Auto-Pause laesst die Aufzeichnung laufen, Pause von Hand nur auf Wunsch`() {
+    @Test fun `auto-pause keeps the recording running, a manual pause stops only if wanted`() {
         val d = dir(); val s = session(d); s.onRideStart()
         s.onRidePause(manual = false); s.feed(0, ShortArray(100))
         s.onRidePause(manual = true); s.feed(100, ShortArray(100))
@@ -108,9 +108,9 @@ class SessionTest {
         assertEquals(listOf(GapInfo(100, 200)), c.gaps)
     }
 
-    @Test fun `Marker nur waehrend der Aufzeichnung`() {
+    @Test fun `markers only while recording`() {
         val d = dir(); val s = session(d)
-        assertFalse(s.marker(MarkerSource.LAP_BUTTON))      // noch nichts offen
+        assertFalse(s.marker(MarkerSource.LAP_BUTTON))      // nothing open yet
         s.onRideStart(); s.feed(0, ShortArray(50))
         assertTrue(s.marker(MarkerSource.LAP_BUTTON))
         s.stopTap(); s.stopTap()
@@ -119,7 +119,7 @@ class SessionTest {
         assertEquals(1, read(d, s.id!!).markers.size)
     }
 
-    @Test fun `neue Fahrt nach Abschluss legt neue Datei an`() {
+    @Test fun `a new ride after closing creates a new file`() {
         val d = dir(); val s = session(d); s.onRideStart(); s.onRideEnd()
         val first = s.id
         now += 1000
@@ -129,10 +129,10 @@ class SessionTest {
         assertEquals(2, d.listFiles()!!.count { it.name.endsWith(".journal") })
     }
 
-    @Test fun `Absturz waehrend Stopp-Zeit ergibt rettbare Datei`() {
+    @Test fun `a crash while stopped leaves a recoverable file`() {
         val d = dir(); val s = session(d); s.onRideStart()
         s.feed(0, ShortArray(650)); s.stopTap(); s.stopTap()
-        // Prozess weg: kein tick, kein close
+        // process gone: no tick, no close
         val r = RecordingStore(d).recoverAll()
         assertEquals(listOf(s.id), r)
         assertEquals(RecordingState.RECOVERED, RecordingStore(d).list().single().state)

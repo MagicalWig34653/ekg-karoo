@@ -25,13 +25,13 @@ class SampleBlock(val firstIndex: Long, val values: ShortArray)
 class JournalException(msg: String) : Exception(msg)
 
 /**
- * Journal-Format (alles Big Endian), nur anhängend:
- *   Kopf   : "EKGJ" | Version u8 | Abtastrate u16 | Start (Epoch-ms) i64 | CRC32 u32      = 19 Byte
- *   Block  : Typ u8 | Länge u32 | Nutzlast | CRC32 u32 (über Typ, Länge, Nutzlast)
- *   Typ 1  : Werte  = erster Index i64 | je Wert i16 (µV)
- *   Typ 2  : Marker = Index i64 | Quelle u8
- *   Typ 255: Ende   = Grund u8
- * Lücken sind kein eigener Block, sondern ein Indexsprung zwischen zwei Werte-Blöcken.
+ * Journal format (all big endian), append only:
+ *   header  : "EKGJ" | version u8 | sample rate u16 | start (epoch ms) i64 | CRC32 u32    = 19 bytes
+ *   block   : type u8 | length u32 | payload | CRC32 u32 (over type, length, payload)
+ *   type 1  : values = first index i64 | per value i16 (µV)
+ *   type 2  : marker = index i64 | source u8
+ *   type 255: end    = reason u8
+ * Gaps are not a block of their own but a jump in the index between two value blocks.
  */
 object JournalFormat {
     val MAGIC = byteArrayOf('E'.code.toByte(), 'K'.code.toByte(), 'G'.code.toByte(), 'J'.code.toByte())
@@ -59,7 +59,7 @@ object JournalFormat {
     }
 }
 
-/** Ziel für Blöcke; im Test austauschbar. */
+/** Target for blocks; replaceable in tests. */
 interface JournalSink {
     fun appendSamples(firstIndex: Long, values: ShortArray)
     fun appendMarker(sampleIndex: Long, source: MarkerSource)
@@ -83,7 +83,7 @@ class JournalWriter internal constructor(private val raf: RandomAccessFile) : Jo
             return w
         }
 
-        /** Hängt an eine bestehende, bereits gerettete oder offene Datei an (Ende steht danach hinter dem Anfang). */
+        /** Appends to an existing file, already recovered or open (the end then follows the start). */
         internal fun openAtEnd(file: File): JournalWriter {
             val raf = RandomAccessFile(file, "rw")
             raf.seek(raf.length())
@@ -91,9 +91,9 @@ class JournalWriter internal constructor(private val raf: RandomAccessFile) : Jo
         }
     }
 
-    /** Ein Block wird mit einem einzigen Schreibaufruf geschrieben und danach auf den Speicher gezwungen. */
+    /** A block is written with a single write call and then forced to storage. */
     @Synchronized private fun write(bytes: ByteArray) {
-        check(!closed) { "Journal geschlossen" }
+        check(!closed) { "Journal closed" }
         val at = raf.filePointer
         try {
             raf.write(bytes)
@@ -125,6 +125,9 @@ class JournalWriter internal constructor(private val raf: RandomAccessFile) : Jo
     }
 }
 
+/** A piece of EKG to look at; [markers] are offset in [samples] to number of the marker. Missing values are [JournalContents.MISSING]. */
+class Strip(val samples: ShortArray, val markers: List<Pair<Int, Int>> = emptyList())
+
 class JournalContents(
     val sampleRateHz: Int,
     val startEpochMs: Long,
@@ -133,7 +136,7 @@ class JournalContents(
     val gaps: List<GapInfo>,
     val closeReason: CloseReason?,
     val status: JournalStatus,
-    /** Länge des heilen Anfangs (Kopf + gültige Blöcke bis zum Ende-Block oder bis vor die erste kaputte Stelle). */
+    /** Length of the intact start (header + valid blocks up to the end block or up to the first broken spot). */
     val validBytes: Long,
     val fileBytes: Long,
 ) {
@@ -152,6 +155,10 @@ class JournalContents(
         }
         return out
     }
+
+    /** [window] with the markers in it. */
+    fun strip(from: Int, count: Int) = Strip(window(from, count),
+        markers.mapIndexed { i, m -> (m.sampleIndex - from).toInt() to i + 1 }.filter { it.first in 0..count })
 
     /**
      * Lowest and highest value for each of [columns] equal slices of the whole recording (overview strip), as pairs
@@ -175,15 +182,15 @@ class JournalContents(
 object JournalReader {
     fun read(file: File): JournalContents {
         val b = file.readBytes()
-        if (b.size < JournalFormat.HEADER_SIZE) throw JournalException("Kopf unvollständig")
+        if (b.size < JournalFormat.HEADER_SIZE) throw JournalException("Header incomplete")
         val hb = ByteBuffer.wrap(b, 0, JournalFormat.HEADER_SIZE)
         val magic = ByteArray(4).also { hb.get(it) }
-        if (!magic.contentEquals(JournalFormat.MAGIC)) throw JournalException("keine EKG-Journal-Datei")
+        if (!magic.contentEquals(JournalFormat.MAGIC)) throw JournalException("not an EKG journal file")
         val version = hb.get().toInt()
-        if (version != JournalFormat.VERSION) throw JournalException("Version $version unbekannt")
+        if (version != JournalFormat.VERSION) throw JournalException("Unknown version $version")
         val rate = hb.short.toInt() and 0xFFFF
         val start = hb.long
-        if (hb.int != JournalFormat.crc(b, 0, JournalFormat.HEADER_SIZE - 4)) throw JournalException("Kopf beschädigt")
+        if (hb.int != JournalFormat.crc(b, 0, JournalFormat.HEADER_SIZE - 4)) throw JournalException("Header damaged")
 
         val samples = ArrayList<SampleBlock>()
         val markers = ArrayList<Marker>()
@@ -193,12 +200,12 @@ object JournalReader {
         var status = JournalStatus.OPEN
         var nextExpected = -1L
         while (pos < b.size) {
-            if (b.size - pos < 5) break // abgeschnitten
+            if (b.size - pos < 5) break // truncated
             val type = b[pos].toInt() and 0xFF
             val len = ByteBuffer.wrap(b, pos + 1, 4).int
             if (len < 0 || len > JournalFormat.MAX_PAYLOAD || type !in listOf(1, 2, 255)) { status = JournalStatus.DAMAGED; break }
             val end = pos + 5 + len + 4
-            if (end > b.size) break // abgeschnitten
+            if (end > b.size) break // truncated
             if (ByteBuffer.wrap(b, end - 4, 4).int != JournalFormat.crc(b, pos, 5 + len)) { status = JournalStatus.DAMAGED; break }
             val p = ByteBuffer.wrap(b, pos + 5, len)
             when (type) {
@@ -233,9 +240,9 @@ class RecoveryResult(val changed: Boolean, val discardedBytes: Long, val samples
 
 object Journal {
     /**
-     * Rettung nach Absturz: schneidet hinter dem letzten heilen Block ab und schließt mit Grund RECOVERED.
-     * Eine bereits abgeschlossene Datei bleibt unverändert. Ein beschädigter Kopf wirft [JournalException].
-     * Kaputte Stelle mitten in der Datei: alles dahinter wird verworfen (Anhängen kennt keine Reparatur).
+     * Recovery after a crash: cuts off after the last intact block and closes with reason RECOVERED.
+     * An already closed file stays unchanged. A damaged header throws [JournalException].
+     * Broken spot in the middle of the file: everything after it is discarded (appending knows no repair).
      */
     fun recover(file: File): RecoveryResult {
         val c = JournalReader.read(file)

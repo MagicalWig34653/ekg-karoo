@@ -22,12 +22,20 @@ data class Field(
     val savedSteady: String? = null,
     /** Time since the start while recording; the field lets a clock run from here. */
     val elapsedMs: Long? = null,
+    /** Time left to continue the same recording after STOP; the field lets a clock count down from here. */
+    val resumeMs: Long? = null,
     val gapText: String = "keine",
     val markerText: String = "0 Marker",
     val batteryText: String = "unbekannt",
     val storageWarning: String? = null,
     val actions: List<FieldAction> = emptyList(),
-)
+) {
+    /** What has to change before the field is drawn again: everything except the clocks, which run by themselves. */
+    fun withoutClocks(): Field = copy(
+        title = if (elapsedMs != null) "" else title, savedText = null, elapsedMs = null, resumeMs = null,
+        detail = if (resumeMs != null) null else detail,
+    )
+}
 
 /** Automatic laps (distance, time, place …) are no markers; everything else (lap button) is. */
 fun isManualLap(trigger: String): Boolean =
@@ -44,9 +52,6 @@ fun countBeats(samples: ShortArray, sampleRateHz: Int): Int {
     for (i in samples.indices) if (samples[i] - base > peak * 0.6 && i - last > sampleRateHz * 0.3) { n++; last = i }
     return n
 }
-
-/** The last seconds from the strap; [markers] are offset in [samples] to number of the marker. */
-class LiveStrip(val samples: ShortArray, val markers: List<Pair<Int, Int>>)
 
 /**
  * The extension without Android: ride states, buttons and time in, recording and [Field] out.
@@ -130,16 +135,15 @@ class EkgEngine(
     }
 
     /** The last [seconds] seconds from the strap (preview and contact check). */
-    @Synchronized fun recentSamples(seconds: Int): ShortArray {
-        val n = minOf(recentCount, seconds * sampleRateHz)
-        return recent.copyOfRange(recent.size - n, recent.size)
-    }
+    @Synchronized fun recentSamples(seconds: Int): ShortArray = last(seconds * sampleRateHz)
 
-    /** [recentSamples] with the markers set in that time. */
-    @Synchronized fun recentStrip(seconds: Int): LiveStrip {
-        val samples = recentSamples(seconds)
+    private fun last(count: Int): ShortArray = recent.copyOfRange(recent.size - count.coerceIn(0, recentCount), recent.size)
+
+    /** The last [count] values with the markers set in that time. */
+    @Synchronized fun recentStrip(count: Int): Strip {
+        val samples = last(count)
         val from = recentEnd - samples.size
-        return LiveStrip(samples, recentMarkers.filter { it.first in from..recentEnd }.map { (at, number) -> (at - from).toInt() to number })
+        return Strip(samples, recentMarkers.filter { it.first in from..recentEnd }.map { (at, number) -> (at - from).toInt() to number })
     }
 
     /** Changed settings or another strap apply at once, unless a recording is running. */
@@ -222,6 +226,9 @@ class EkgEngine(
         if (!active()) return Field(
             FieldKind.OFF, "EKG · aus",
             if (failedAt >= 0) "Speichern geht gerade nicht." else if (linked()) "$strap bereit" else "$strap wird gesucht …",
+            detail = if (waiting) "Speicher voll? Beginnt, sobald es geht."
+                else if (failedAt >= 0) "Speicher voll? Dann erst Platz schaffen."
+                else if (settings().startMode == StartMode.WITH_RIDE) "Beginnt von selbst mit der Fahrt." else "Beginnt erst mit „Starten“.",
             actions = listOf(FieldAction.START),
         )
         val stats = session.stats()
@@ -262,12 +269,12 @@ class EkgEngine(
                 detail = ((session.resumeRemainingMs() + 999) / 1000).let {
                     "Noch %d:%02d min: gleiche Aufzeichnung.".format(it / 60, it % 60)
                 },
-                contact = null, elapsedMs = null, actions = listOf(FieldAction.RESUME),
+                contact = null, elapsedMs = null, resumeMs = session.resumeRemainingMs(), actions = listOf(FieldAction.RESUME),
             )
             session.state == SessionState.STOP_ARMED -> base.copy(
                 kind = FieldKind.STOP_ARMED,
                 headline = "Wirklich stoppen? Noch ${((session.armedRemainingMs() + 999) / 1000)} s.",
-                detail = "Ohne zweites Tippen läuft die Aufzeichnung weiter.",
+                detail = "Sonst läuft die Aufzeichnung weiter.",
             )
             session.paused -> base.copy(
                 kind = FieldKind.MANUAL_PAUSE, headline = "Pause von Hand: EKG angehalten",
@@ -283,7 +290,7 @@ class EkgEngine(
             pipeline.contact.state() == ContactState.CHECKING -> base.copy(
                 kind = FieldKind.CHECKING,
                 headline = "Kontakt wird geprüft … noch ${maxOf(1, 10 - elapsed().toLong())} s",
-                detail = "$strap · $saved",
+                detail = "$strap · ${steady ?: saved}",
             )
             pipeline.contact.state() == ContactState.POOR -> base.copy(
                 kind = FieldKind.POOR, headline = "Kontakt schlecht", detail = "Gurt anfeuchten, Sitz prüfen",

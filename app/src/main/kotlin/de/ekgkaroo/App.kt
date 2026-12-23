@@ -37,10 +37,20 @@ class Prefs(context: Context) {
     var stopOnManualPause: Boolean
         get() = p.getBoolean("pause", false)
         set(v) { p.edit().putBoolean("pause", v).apply() }
-    /** Where the app looks for a newer version; empty = never go online. */
-    var manifestUrl: String
-        get() = p.getString("manifest", null) ?: BuildConfig.MANIFEST_URL
-        set(v) { p.edit().putString("manifest", v).apply() }
+    /** The live curve in the big field costs battery, so it is off until somebody wants it. */
+    var curveInField: Boolean
+        get() = p.getBoolean("curve", false)
+        set(v) { p.edit().putBoolean("curve", v).apply() }
+    var searchUpdates: Boolean
+        get() = p.getBoolean("updates", true)
+        set(v) { p.edit().putBoolean("updates", v).apply() }
+    /** The last manifest.json and when the app last asked for it. */
+    var manifest: String?
+        get() = p.getString("manifestText", null)
+        set(v) { p.edit().putString("manifestText", v).apply() }
+    var manifestAt: Long
+        get() = p.getLong("manifestAt", 0)
+        set(v) { p.edit().putLong("manifestAt", v).apply() }
     /** Bluetooth address of the H10; null = generated sample data, [MITBIH] = sample data from MIT-BIH. */
     var strapAddress: String?
         get() = p.getString("strap", null)
@@ -63,8 +73,10 @@ class App : Application() {
 
     /** Tests only: another sample signal (e.g. bad contact). */
     @Volatile var demoNoiseUv = 15.0
-    /** Tests only: slow the export down to see "Export läuft". */
-    @Volatile var exportDelayMs = 0L
+    /** Tests only: slows reading and exporting down, to see the pages that wait for it. */
+    @Volatile var delayMs = 0L
+    /** Tests only: taking a permission away would end the app. */
+    @Volatile var testDenied = false
     /** Tests only: the emulator cannot switch Bluetooth off reliably. */
     @Volatile var testBluetoothOff = false
     /** Tests only: straps the search "finds" in the emulator (address to name). */

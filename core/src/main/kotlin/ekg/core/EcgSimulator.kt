@@ -7,11 +7,11 @@ import kotlin.math.roundToInt
 import kotlin.math.sin
 
 /**
- * Eigener EKG-Generator (synthetisch, kein Patientendatum). Werte in Mikrovolt wie beim Polar H10.
+ * Our own ECG generator (synthetic, no patient data). Values in microvolts like the Polar H10.
  *
- * Deterministisch: gleiche Parameter ergeben gleiche Folge, unabhängig davon, in welchen
- * Stücken gelesen wird oder ob zwischendurch [skip] (Funkaussetzer) benutzt wurde.
- * Schlagzeitpunkte kommen nur aus `seed`, Rauschen nur aus `(seed, Index)`.
+ * Deterministic: the same parameters give the same sequence, no matter in which pieces it
+ * is read or whether [skip] (radio dropout) was used in between.
+ * Beat times come only from `seed`, noise only from `(seed, index)`.
  */
 class EcgSimulator(
     private val seed: Long,
@@ -20,12 +20,12 @@ class EcgSimulator(
     private val noiseUv: Double = 15.0,
     private val bpmVariation: Double = 0.04,
 ) : SampleSource {
-    /** Index des nächsten Werts. */
+    /** Index of the next value. */
     override var position: Long = 0
         private set
 
     private val rng = Random(seed)
-    private val beats = ArrayDeque<Double>() // R-Zacken in Sekunden
+    private val beats = ArrayDeque<Double>() // R peaks in seconds
     private var lastBeat = 0.4
     private val wanderPhase = Random(seed xor 0x5DEECE66DL).nextDouble() * 2 * PI
 
@@ -55,17 +55,17 @@ class EcgSimulator(
             y = y xor (y ushr 31)
             return (y ushr 11).toDouble() / (1L shl 53)
         }
-        return (mix() + mix() - 1.0) * 2.4 // grob normalverteilt, Streuung ≈ 1
+        return (mix() + mix() - 1.0) * 2.4 // roughly normal, standard deviation ≈ 1
     }
 
-    /** Liest [count] Werte. */
+    /** Reads [count] values. */
     override fun next(count: Int): ShortArray {
         val out = ShortArray(count)
         for (k in 0 until count) {
             val i = position + k
             val t = i.toDouble() / sampleRateHz
             ensureBeatsUntil(t)
-            var v = 80.0 * sin(2 * PI * 0.25 * t + wanderPhase) // Atmung/Gurtbewegung
+            var v = 80.0 * sin(2 * PI * 0.25 * t + wanderPhase) // breathing and strap movement
             for (b in beats) {
                 val dt = t - b
                 if (dt < -0.5 || dt > 0.6) continue
@@ -79,13 +79,13 @@ class EcgSimulator(
         return out
     }
 
-    /** Funkaussetzer: [count] Werte gehen verloren (werden nicht geliefert). */
+    /** Radio dropout: [count] values are lost (not delivered). */
     override fun skip(count: Int) {
         position += count
     }
 }
 
-/** Quelle für Gurt-Daten; später ersetzt der H10-Adapter den Simulator. */
+/** Source of strap data; later the H10 adapter replaces the simulator. */
 interface SampleSource {
     val position: Long
     val sampleRateHz: Int

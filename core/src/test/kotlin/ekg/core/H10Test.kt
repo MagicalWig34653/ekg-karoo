@@ -11,23 +11,23 @@ class H10Test {
         return out
     }
 
-    @Test fun `EKG-Paket nach Polar-PMD - 3 Byte je Wert, vorzeichenrichtig`() {
+    @Test fun `ECG packet per Polar PMD - 3 bytes per value, correct sign`() {
         assertContentEquals(shortArrayOf(0, 1234, -567), PolarPmd.parseEcg(frame(0, 1234, -567)))
         assertContentEquals(shortArrayOf(32767, -32767), PolarPmd.parseEcg(frame(100_000, -100_000)))
     }
 
-    @Test fun `fremde oder kaputte Pakete ergeben nichts statt Werten`() {
+    @Test fun `foreign or broken packets give nothing instead of values`() {
         assertNull(PolarPmd.parseEcg(frame(1, type = 2)))
         assertNull(PolarPmd.parseEcg(frame(1, frameType = 0x80)))
         assertNull(PolarPmd.parseEcg(ByteArray(5)))
         assertNull(PolarPmd.parseEcg(frame(1).copyOf(12)))
     }
 
-    @Test fun `Ankunftsschwankung ist keine Luecke, ein Aussetzer schon`() {
+    @Test fun `arrival jitter is no gap, a dropout is`() {
         val ix = PacketIndexer(130)
-        assertEquals(0L, ix.place(560, 73))      // erstes Paket nach ~0,56 s
-        assertEquals(73L, ix.place(1400, 73))    // 0,3 s später als erwartet: weiter ohne Lücke
-        assertEquals(146L, ix.place(1500, 73))   // zwei auf einmal: nie überlappen
+        assertEquals(0L, ix.place(560, 73))      // first packet after ~0.56 s
+        assertEquals(73L, ix.place(1400, 73))    // 0.3 s later than expected: go on without a gap
+        assertEquals(146L, ix.place(1500, 73))   // two at once: never overlap
         assertEquals(219L + 8_500 * 130 / 1000 - 73, ix.place(10_000, 73)) // 8.5 s after the last packet: gap
     }
 
@@ -78,14 +78,14 @@ class H10Test {
         assertEquals(10_000L * 130 / 1000 + 30_000L * 130 / 1000 - 73, first)
     }
 
-    @Test fun `neuer Beginn zaehlt neu`() {
+    @Test fun `a new start counts anew`() {
         val ix = PacketIndexer(130)
         ix.place(60_000, 73)
         ix.reset()
         assertEquals(0L, ix.place(560, 73))
     }
 
-    @Test fun `Gurtname bleibt bei der Aufzeichnung und geht mit ihr weg`() {
+    @Test fun `the strap name stays with the recording and goes away with it`() {
         var now = 1_796_799_600_000L
         val dir = File.createTempFile("ekgstrap", "").also { it.delete(); it.mkdirs() }
         var name = "Beispieldaten"

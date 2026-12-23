@@ -1,6 +1,6 @@
 package ekg.core
 
-/** 60 s aus der MIT-BIH-Datenbank in der Schleife (Herkunft und Lizenz: resources/ekg/QUELLE.md). */
+/** 60 s from the MIT-BIH database in a loop (origin and license: resources/ekg/SOURCE.md). */
 class MitBihSource : SampleSource {
     companion object {
         const val ATTRIBUTION = "Aufnahme 100 der MIT-BIH Arrhythmia Database (PhysioNet), Lizenz ODC-By 1.0."

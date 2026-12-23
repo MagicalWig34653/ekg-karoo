@@ -6,7 +6,7 @@ import java.nio.ByteOrder
 import java.security.MessageDigest
 import kotlin.test.*
 
-/** Eigener, unabhängiger EDF+-Leser nur für den Test. */
+/** A separate, independent EDF+ reader just for the test. */
 private class Edf(val bytes: ByteArray) {
     fun txt(off: Int, len: Int) = String(bytes, off, len, Charsets.US_ASCII)
     val version = txt(0, 8).trim()
@@ -42,7 +42,7 @@ private class Edf(val bytes: ByteArray) {
         return out.toShortArray()
     }
 
-    /** (Beginn s, Dauer s oder null, Text) */
+    /** (onset s, duration s or null, text) */
     fun annotations(): List<Triple<Double, Double?, String>> {
         val res = ArrayList<Triple<Double, Double?, String>>()
         val idx = labels.indexOf("EDF Annotations")
@@ -50,7 +50,7 @@ private class Edf(val bytes: ByteArray) {
             var off = headerBytes + r * recSamples * 2
             for (s in 0 until idx) off += spr[s] * 2
             val raw = bytes.copyOfRange(off, off + spr[idx] * 2)
-            // TALs durch 0x00 getrennt
+            // TALs separated by 0x00
             String(raw, Charsets.UTF_8).split('\u0000').filter { it.isNotEmpty() }.forEach { tal ->
                 val parts = tal.split('\u0014')
                 val head = parts[0].split('\u0015')
@@ -72,9 +72,9 @@ class ExportTest {
         return f
     }
 
-    @Test fun `EDF plus Kopf Signale und Werte stimmen`() {
+    @Test fun `EDF plus header, signals and values are correct`() {
         val sim = EcgSimulator(seed = 11)
-        val data = sim.next(130 * 12 + 17) // nicht ganzzahlige Sekunden
+        val data = sim.next(130 * 12 + 17) // not a whole number of seconds
         val f = journal { it.feed(0, data) }
         val out = dir()
         val res = Exporter.export(f, out, "fahrt")
@@ -85,7 +85,7 @@ class ExportTest {
         assertEquals("07.00.00", e.startTime)
         assertEquals(256 * (e.ns + 1), e.headerBytes)
         assertEquals(listOf("ECG", "EDF Annotations"), e.labels)
-        assertEquals(13, e.records)      // 12 s + Rest aufgerundet
+        assertEquals(13, e.records)      // 12 s + the rest rounded up
         assertEquals(1.0, e.recDuration)
         assertEquals(130, e.spr[0])
         assertEquals(-32768, e.digMin[0]); assertEquals(32767, e.digMax[0])
@@ -95,12 +95,12 @@ class ExportTest {
         val ecg = e.ecg()
         assertEquals(13 * 130, ecg.size)
         assertContentEquals(data, ecg.copyOf(data.size))
-        // Rest nach dem letzten echten Wert ist als Lücke markiert, nicht als Signal
+        // the rest after the last real value is marked as a gap, not as signal
         assertTrue(ecg.drop(data.size).all { it == Short.MIN_VALUE })
         assertTrue(e.annotations().any { it.third == "Luecke" && Math.abs(it.first - data.size / 130.0) < 1e-5 })
     }
 
-    @Test fun `Luecken und Marker werden zu Anmerkungen`() {
+    @Test fun `gaps and markers become annotations`() {
         val sim = EcgSimulator(seed = 12)
         val f = journal {
             it.feed(0, sim.next(130 * 4))
@@ -121,17 +121,17 @@ class ExportTest {
         val ecg = e.ecg()
         assertEquals(Short.MIN_VALUE, ecg[130 * 4])
         assertEquals(Short.MIN_VALUE, ecg[130 * 6 + 12])
-        assertNotEquals(Short.MIN_VALUE, ecg[130 * 6 + 13]) // echter Wert wieder da
+        assertNotEquals(Short.MIN_VALUE, ecg[130 * 6 + 13]) // real value again
     }
 
-    @Test fun `CSV enthaelt nur echte Werte und Ereignisse`() {
+    @Test fun `CSV holds only real values and events`() {
         val sim = EcgSimulator(seed = 13)
         val a = sim.next(300); sim.skip(100); val b = sim.next(200)
         val f = journal { it.feed(0, a); it.marker(MarkerSource.LAP_BUTTON); it.feed(400, b) }
         val res = Exporter.export(f, dir(), "fahrt")
         val lines = res.csv.readLines()
         assertEquals("index,t_s,uv", lines[0])
-        assertEquals(1 + 500, lines.size)  // keine Zeilen für die Lücke
+        assertEquals(1 + 500, lines.size)  // no lines for the gap
         assertEquals("0,0.000000,${a[0]}", lines[1])
         assertEquals("400,${"%.6f".format(java.util.Locale.ROOT, 400 / 130.0)},${b[0]}", lines[1 + 300])
         val ev = res.events.readLines()
@@ -140,7 +140,7 @@ class ExportTest {
         assertTrue(ev.any { it.startsWith("luecke,300,") && it.contains(",${"%.6f".format(java.util.Locale.ROOT, 100 / 130.0)},") })
     }
 
-    @Test fun `Pruefsummendatei passt zu allen Dateien`() {
+    @Test fun `the checksum file matches all files`() {
         val f = journal { it.feed(0, EcgSimulator(seed = 1).next(1000)) }
         val out = dir()
         val res = Exporter.export(f, out, "fahrt")
@@ -153,26 +153,26 @@ class ExportTest {
         }
     }
 
-    @Test fun `Export merkt sich fuer die Liste`() {
+    @Test fun `the export is remembered for the list`() {
         val f = journal { it.feed(0, ShortArray(300)) }
         assertFalse(Exporter.wasExported(f))
         Exporter.export(f, dir(), "x")
         assertTrue(Exporter.wasExported(f))
     }
 
-    @Test fun `Fehler beim Schreiben ist eine klare Ausnahme und hinterlaesst nichts Halbes`() {
+    @Test fun `a write error is a clear exception and leaves nothing half done`() {
         val f = journal { it.feed(0, ShortArray(300)) }
         val out = dir()
-        File(out, "x.edf/block").also { it.parentFile.mkdirs() }.writeText("") // blockiert das Ziel
+        File(out, "x.edf/block").also { it.parentFile.mkdirs() }.writeText("") // blocks the target
         assertFailsWith<ExportException> { Exporter.export(f, out, "x") }
         assertFalse(File(out, "x.sha256").exists())
         assertFalse(Exporter.wasExported(f))
         assertTrue(out.listFiles()!!.none { it.name.endsWith(".tmp") })
     }
 
-    @Test fun `beschaedigte oder offene Datei wird nicht still exportiert`() {
+    @Test fun `a damaged or open file is not exported silently`() {
         val f = File(dir(), "a.journal")
-        val w = JournalWriter.create(f, 130, 0); w.appendSamples(0, ShortArray(10)) // offen
+        val w = JournalWriter.create(f, 130, 0); w.appendSamples(0, ShortArray(10)) // open
         assertFailsWith<ExportException> { Exporter.export(f, dir(), "x") }
     }
 
