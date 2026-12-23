@@ -3,7 +3,7 @@ package ekg.core
 import java.io.File
 import kotlin.test.*
 
-private class FakeRadio(var available: Boolean = true) : H10Radio {
+private class FakeRadio(var available: Boolean = true, override var connecting: Boolean = false) : H10Radio {
     var opened = 0
     var closed = 0
     override fun open(): Boolean { opened++; return available }
@@ -61,6 +61,108 @@ class PhoneTest {
         val s2 = H10Strap(off)
         assertFalse(s2.connect(now)); assertFalse(s2.connect(now + 1000))
         assertEquals(2, off.opened) // jeder Versuch fragt neu, ob Bluetooth wieder da ist
+    }
+
+    // iPhone radio, checked against the Polar PMD specification and SDK (23.12.2026)
+
+    private fun control(vararg b: Int) = ByteArray(b.size) { b[it].toByte() }
+
+    @Test fun `ECG commands match the Polar specification`() {
+        assertContentEquals(control(0x02, 0x00, 0x00, 0x01, 0x82, 0x00, 0x01, 0x01, 0x0E, 0x00), PolarPmd.START_ECG)
+        assertContentEquals(control(0x03, 0x00), PolarPmd.STOP_ECG)
+    }
+
+    @Test fun `streaming starts with the strap's answer, not before`() {
+        for (status in listOf(0, 6)) { // success, already in state
+            val strap = H10Strap(FakeRadio())
+            strap.connect(now)
+            assertFalse(strap.streaming)
+            strap.onControl(control(0xF0, 0x02, 0x00, status, 0x00))
+            assertTrue(strap.streaming)
+            assertTrue(strap.connect(now + 100))
+        }
+    }
+
+    @Test fun `a refused start is retried instead of waiting forever`() {
+        val radio = FakeRadio()
+        val strap = H10Strap(radio)
+        strap.connect(now)
+        strap.onControl(control(0xF0, 0x02, 0x00, 0x0C, 0x00)) // invalid state
+        assertFalse(strap.connect(now + 1000))
+        assertEquals(2, radio.opened)
+    }
+
+    @Test fun `answers about something else change nothing`() {
+        val strap = H10Strap(FakeRadio())
+        strap.connect(now)
+        strap.onControl(control(0xF0, 0x03, 0x00, 0x00, 0x00)) // stop
+        strap.onControl(control(0xF0, 0x02, 0x02, 0x00, 0x00)) // acceleration
+        strap.onControl(control(0x0F, 0x05, 0x00))             // feature list
+        strap.onControl(control(0xF0, 0x02))                   // broken
+        assertFalse(strap.streaming)
+        strap.onControl(control(0xF0, 0x02, 0x00, 0x00))
+        strap.onControl(control(0x01, 0x02))                   // strap stopped the acceleration stream
+        assertTrue(strap.streaming)
+    }
+
+    @Test fun `the strap ending the stream is a loss`() {
+        val strap = H10Strap(FakeRadio())
+        strap.connect(now); strap.onStreaming()
+        strap.onControl(control(0x01, 0x00))
+        assertFailsWith<StrapDisconnected> { strap.read(now + 100, now) }
+    }
+
+    @Test fun `a connection attempt the system keeps open is never restarted`() {
+        val radio = FakeRadio(connecting = true)
+        val strap = H10Strap(radio)
+        strap.connect(now)
+        for (s in 1..3600) assertFalse(strap.connect(now + s * 1000L))
+        assertEquals(0, radio.closed)
+        // the link is up: subscribing may take long, iOS asks for pairing the first time
+        radio.connecting = false
+        strap.onLinked(now + 3_600_000)
+        assertFalse(strap.connect(now + 3_630_000))
+        assertEquals(0, radio.closed)
+        strap.onStreaming()
+        assertTrue(strap.connect(now + 3_631_000))
+    }
+
+    @Test fun `a link that never starts to stream is rebuilt`() {
+        val radio = FakeRadio()
+        val strap = H10Strap(radio)
+        strap.connect(now)
+        strap.onLinked(now + 2_000)
+        strap.connect(now + 40_000)
+        assertEquals(0, radio.closed)
+        strap.connect(now + 48_000)
+        assertEquals(1, radio.closed)
+        assertEquals(2, radio.opened)
+    }
+
+    @Test fun `a radio that reconnects by itself after a loss is left alone`() {
+        val radio = FakeRadio()
+        val strap = H10Strap(radio)
+        strap.connect(now); strap.onStreaming()
+        strap.onLost()
+        radio.connecting = true
+        assertFailsWith<StrapDisconnected> { strap.read(now + 100, now) }
+        assertFalse(strap.connect(now + 1100))
+        assertEquals(1, radio.opened)
+        assertEquals(0, radio.closed)
+        radio.connecting = false
+        strap.onStreaming()
+        strap.onData(PolarPmd.frame(ShortArray(73) { 5 }), now + 5_000)
+        assertTrue(strap.connect(now + 5_100))
+        assertEquals(1, strap.read(now + 5_100, now).size)
+    }
+
+    @Test fun `a silent stream counts as lost after ten seconds`() {
+        val strap = H10Strap(FakeRadio())
+        strap.connect(now); strap.onStreaming(); strap.connect(now + 100)
+        strap.onData(PolarPmd.frame(ShortArray(73) { 5 }), now + 600)
+        assertEquals(1, strap.read(now + 700, now).size)
+        assertTrue(strap.read(now + 10_000, now).isEmpty())
+        assertFailsWith<StrapDisconnected> { strap.read(now + 10_700, now) }
     }
 
     /** Spielt das Nachspielen wie die App: alle 100 ms Funk bedienen, dann die Aufzeichnung ticken. */
