@@ -36,6 +36,9 @@ fun readQrCode(text: String): QrCode {
 /** The phone's side of the protocol in Kotlin, only for tests. The real one is in the repo ekg-ios. */
 class TestPhone(val keys: KeyPair = newKeys(), private val name: String = "iPhone") {
     companion object {
+        /** Small, so that a phone that stops reading soon stops the Karoo too. */
+        const val BUFFER = 64 * 1024
+
         fun newKeys(curve: String = "secp256r1"): KeyPair =
             KeyPairGenerator.getInstance("EC").apply { initialize(ECGenParameterSpec(curve)) }.generateKeyPair()
         private fun b64(b: ByteArray): String = Base64.getEncoder().encodeToString(b)
@@ -61,6 +64,7 @@ class TestPhone(val keys: KeyPair = newKeys(), private val name: String = "iPhon
         try {
             socket.enabledProtocols = arrayOf(protocol)
             socket.soTimeout = 15_000
+            socket.receiveBufferSize = BUFFER
             socket.connect(InetSocketAddress(address, port), 5_000)
             socket.startHandshake()
             return Session(socket, fingerprint)
@@ -108,8 +112,8 @@ class TestPhone(val keys: KeyPair = newKeys(), private val name: String = "iPhon
         fun received(id: String, sha256: String) = ask(JSONObject().put("op", "received").put("id", id).put("sha256", sha256))
         fun unpair() = ask(JSONObject().put("op", "unpair"))
 
-        /** True once the Karoo has hung up. */
-        fun hungUp(): Boolean = try { input.read() < 0 } catch (e: SocketTimeoutException) { false } catch (e: IOException) { true }
+        /** True once the Karoo has hung up; what was still on its way is read first. */
+        fun hungUp(): Boolean = try { while (input.read() >= 0); true } catch (e: SocketTimeoutException) { false } catch (e: IOException) { true }
 
         override fun close() = socket.close()
     }

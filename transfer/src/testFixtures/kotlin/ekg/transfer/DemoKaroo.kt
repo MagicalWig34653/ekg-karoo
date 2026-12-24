@@ -33,12 +33,14 @@ import kotlin.system.exitProcess
  *   leave              the page with the QR code is left; a paired phone can still connect
  *   ride on|off        a recording is running / is over; its end adds a finished recording
  *   drop <n>           the connection is lost at the n-th next moment the Karoo asks itself whether it may go on (every request, every 32 KB)
+ *   slow <ms>          so long before each of these moments, so that a test can see something on its way; 0: at once
  *   spoil <id>         the file arrives with a wrong byte
  *   impostor           another device answers at the same address with its own key
  *   babble <what>      a QR code to something that has the right key but does not keep to the protocol
  *   unpair             the pairing is ended on the Karoo
  *   move               the Karoo gets another port
  *   state              JSON: port, paired, connections, onPhone, pieces (steps of a percent sent), service (Bonjour name)
+ *   reset              like new: no recordings, not paired
  *   quit
  */
 class DemoKaroo(private val dir: File) : AutoCloseable {
@@ -48,6 +50,7 @@ class DemoKaroo(private val dir: File) : AutoCloseable {
     private val connected = AtomicInteger()
     @Volatile private var riding = false
     @Volatile private var dropAfter = Int.MAX_VALUE
+    @Volatile private var slowMs = 0L
     @Volatile private var pieces = 0L
     @Volatile private var phone: ByteArray? = null
     private var server: TransferServer? = null
@@ -77,6 +80,7 @@ class DemoKaroo(private val dir: File) : AutoCloseable {
 
     /** Asked before every piece of a file and after every request. */
     private fun allowed(): Boolean {
+        if (slowMs > 0) Thread.sleep(slowMs)
         if (riding) return false
         if (dropAfter == Int.MAX_VALUE) return true
         dropAfter -= 1
@@ -113,6 +117,8 @@ class DemoKaroo(private val dir: File) : AutoCloseable {
             "one" -> show(Access.oneRecording(w[1], ::now, ms(2)))
             "leave" -> { backToPaired(); "ok" }
             "ride" -> if (w[1] == "on") { riding = true; synchronized(this) { server?.close(); server = null }; "ok" } else { riding = false; add(1).also { backToPaired() } }
+            "slow" -> { slowMs = w[1].toLong(); "ok" }
+            "reset" -> { slowMs = 0; dropAfter = Int.MAX_VALUE; riding = false; phone = null; paired = null; backToPaired(); list.clear(); onPhone.clear(); "ok" }
             "drop" -> { dropAfter = w[1].toInt(); "ok" }
             "spoil" -> { spoil(list.first { it.id == w[1] }.file); "ok" }
             "impostor" -> { serve(testIdentity(), shown?.second ?: Access.paired(phone!!), port); "ok" }
