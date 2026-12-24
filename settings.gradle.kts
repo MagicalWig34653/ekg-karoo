@@ -24,4 +24,4 @@ dependencyResolutionManagement {
     }
 }
 rootProject.name = "ekg-karoo"
-include(":core", ":app")
+include(":core", ":transfer", ":app")
