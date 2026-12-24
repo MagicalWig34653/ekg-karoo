@@ -46,6 +46,8 @@ import kotlin.concurrent.thread
 private const val NOT_MEDICAL = "Kein Medizinprodukt. Keine Diagnose, kein Ersatz für ärztliche Untersuchung. Bei Beschwerden zum Arzt."
 /** The page with the curve closes by itself: the ride page is what matters. */
 private const val CURVE_PAGE_MS = 10_000L
+/** Height of a line that has room for the stamp, whether it is there or not. */
+private const val STAMP_LINE = 25
 
 /** All pages of the app, built in code: the strap, the recordings, the settings, and the curve during a ride. */
 class MainActivity : Activity() {
@@ -252,6 +254,7 @@ class MainActivity : Activity() {
         card.column {
             setPadding(dp(8), dp(3), dp(12), dp(7))
             row {
+                minimumHeight = dp(STAMP_LINE)
                 addView(label(context, if (s.markerCount == 1) "1 Marker" else "${s.markerCount} Marker", 12f, R.color.muted), LinearLayout.LayoutParams(0, -2, 1f))
                 if (sample(s)) addView(stamp(context)) else addView(label(context, s.strap ?: "Gurt unbekannt", 12f, R.color.muted))
             }
@@ -271,7 +274,7 @@ class MainActivity : Activity() {
         card.isClickable = false
         card.column { setPadding(dp(8), dp(6), dp(12), dp(3)); bar(104, 14f) }
         card.addView(StripView(context, small = true), LinearLayout.LayoutParams(-1, dp(40)))
-        card.column { setPadding(dp(8), dp(3), dp(12), dp(7)); bar(56, 12f); bar(150, 12f, top = 2) }
+        card.column { setPadding(dp(8), dp(3), dp(12), dp(7)); row { minimumHeight = dp(STAMP_LINE); bar(56, 12f) }; bar(150, 12f, top = 2) }
         addView(card, gap(context, 9))
     }
 
