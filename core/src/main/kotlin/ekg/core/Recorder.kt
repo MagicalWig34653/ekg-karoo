@@ -3,11 +3,11 @@ package ekg.core
 import java.io.IOException
 
 /**
- * Sammelt Gurt-Daten zu Blöcken von [blockSeconds] Sekunden und schreibt sie ins Journal.
- * Hält nie von selbst an: Auto-Pause ändert nichts; nur wer [stopOnManualPause] einschaltet (ab Werk aus),
- * pausiert bei einer Pause von Hand. Fehlende Werte werden nie erfunden: Ein Indexsprung bleibt ein Sprung.
- * Schreibfehler (z. B. Speicher voll) werfen nicht in den Funk-Thread: Die Werte bleiben im Speicher und
- * werden beim nächsten Aufruf nachgeschrieben ([writeError] zeigt den Zustand).
+ * Collects strap data into blocks of [blockSeconds] seconds and writes them to the journal.
+ * Never stops on its own: auto-pause changes nothing; only with [stopOnManualPause] switched on (off by default)
+ * does a manual pause pause the recording. Missing values are never made up: a jump in the index stays a jump.
+ * Write errors (e.g. storage full) are not thrown into the radio thread: the values stay in memory and are
+ * written by the next call ([writeError] shows the state).
  */
 class Recorder(
     private val writer: JournalSink,
@@ -24,13 +24,13 @@ class Recorder(
         private set
     private var stopped = false
 
-    /** Das letzte Schreiben ist gescheitert; die Werte sind noch im Speicher. */
+    /** The last write failed; the values are still in memory. */
     var writeError = false
         private set
 
-    /** Index hinter dem letzten gelieferten Wert. */
+    /** Index after the last delivered value. */
     val position: Long @Synchronized get() = nextIndex
-    /** Werte, die schon im Journal stehen (für „gesichert vor … s“). */
+    /** Values already in the journal (for the "saved … s ago" line). */
     var savedSamples = 0L
         private set
     var recordedSamples = 0
@@ -43,10 +43,10 @@ class Recorder(
         private set
 
     @Synchronized fun feed(firstIndex: Long, values: ShortArray) {
-        check(!stopped) { "gestoppt" }
+        check(!stopped) { "stopped" }
         if (paused || values.isEmpty()) return
         if (recordedSamples > 0 && firstIndex > nextIndex) { gapSamples += firstIndex - nextIndex; gapCount++ }
-        if (pending.isNotEmpty() && firstIndex != pendingFirst + pending.size) flushAll() // Lücke: Rest vorher sichern
+        if (pending.isNotEmpty() && firstIndex != pendingFirst + pending.size) flushAll() // gap: save the rest first
         if (pending.isEmpty()) pendingFirst = firstIndex
         pending += values
         recordedSamples += values.size
@@ -66,9 +66,9 @@ class Recorder(
         } catch (e: IOException) { writeError = true }
     }
 
-    /** Marker an der aktuellen Position, sofort auf dem Speicher. false bei Schreibfehler. */
+    /** Marker at the current position, written to storage at once. false on a write error. */
     @Synchronized fun marker(source: MarkerSource): Boolean {
-        check(!stopped) { "gestoppt" }
+        check(!stopped) { "stopped" }
         return try { writer.appendMarker(nextIndex, source); markerCount++; true } catch (e: IOException) { writeError = true; false }
     }
 
@@ -78,7 +78,7 @@ class Recorder(
 
     @Synchronized fun onRideResume() = resume()
 
-    /** Hält die Aufnahme an (Werte werden verworfen), das Journal bleibt offen. */
+    /** Pauses the recording (values are discarded), the journal stays open. */
     @Synchronized fun pause() { flushAll(); paused = true }
 
     @Synchronized fun resume() { paused = false }
@@ -86,7 +86,8 @@ class Recorder(
     @Synchronized fun stop(reason: CloseReason) {
         if (stopped) return
         flushAll()
-        try { writer.close(reason) } catch (e: IOException) { writeError = true } // Datei bleibt offen und wird gerettet
+        // with values still unsaved there is no clean end: the file stays open and gets marked as recovered
+        if (!writeError) try { writer.close(reason) } catch (e: IOException) { writeError = true }
         stopped = true
     }
 

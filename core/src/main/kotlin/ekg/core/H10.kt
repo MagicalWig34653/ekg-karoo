@@ -1,15 +1,47 @@
 package ekg.core
 
-/** Polar Measurement Data (PMD) des H10, nach der Doku des Polar BLE SDK. Am Gurt noch ungeprüft. */
+import kotlin.math.abs
+
+/**
+ * Polar Measurement Data (PMD) of the H10. Checked on 2026-12-23 against Polar's `online_measurement.pdf` (v1.0) and the
+ * sources of the Polar BLE SDK, not yet against a real strap.
+ */
 object PolarPmd {
     const val SERVICE = "fb005c80-02e7-f387-1cad-8acd2d8df0c8"
     const val CONTROL = "fb005c81-02e7-f387-1cad-8acd2d8df0c8"
     const val DATA = "fb005c82-02e7-f387-1cad-8acd2d8df0c8"
 
-    /** EKG starten: 130 Hz, 14 Bit. */
+    /** Largest packet is 73 values: 10 bytes header + 73 * 3 bytes, plus 3 bytes ATT header. */
+    const val MTU = 232
+
+    /** Start the ECG: 130 Hz, 14 bit. */
     val START_ECG = byteArrayOf(0x02, 0x00, 0x00, 0x01, 0x82.toByte(), 0x00, 0x01, 0x01, 0x0E, 0x00)
 
-    /** Werte in µV aus einem Datenpaket; null, wenn es kein unverändertes EKG-Paket ist. */
+    /** Stop the ECG. Without it (or a disconnect from our side) the H10 stays on until its battery is empty (Polar, KnownIssues.md). */
+    val STOP_ECG = byteArrayOf(0x03, 0x00)
+
+    enum class Control { STARTED, REFUSED, STOPPED }
+
+    /**
+     * What a message on the control channel says about the ECG stream, null if it is about something else.
+     * Answer: F0, command, measurement type, status (0 success, 6 already in state). Stopped by the strap: 01, types.
+     */
+    fun parseControl(data: ByteArray): Control? = when {
+        data.size >= 4 && data[0] == 0xF0.toByte() && data[1].toInt() == 2 && data[2].toInt() == 0 ->
+            if (data[3].toInt() == 0 || data[3].toInt() == 6) Control.STARTED else Control.REFUSED
+        data.size >= 2 && data[0].toInt() == 1 && data.drop(1).any { it.toInt() == 0 } -> Control.STOPPED
+        else -> null
+    }
+
+    /** An ECG packet as the strap sends it (for replays): type, time of the last value in ns, frame type, 3 bytes per value (little endian). */
+    fun frame(values: ShortArray, timestampNs: Long = 0): ByteArray {
+        val out = ByteArray(10 + values.size * 3)
+        repeat(8) { b -> out[1 + b] = (timestampNs shr (8 * b)).toByte() }
+        values.forEachIndexed { i, v -> repeat(3) { b -> out[10 + i * 3 + b] = (v.toInt() shr (8 * b)).toByte() } }
+        return out
+    }
+
+    /** Values in µV from a data packet; null if it is not a raw ECG packet. */
     fun parseEcg(data: ByteArray): ShortArray? {
         if (data.size < 13 || data[0].toInt() != 0 || data[9].toInt() != 0 || (data.size - 10) % 3 != 0) return null
         return ShortArray((data.size - 10) / 3) { i ->
@@ -18,25 +50,140 @@ object PolarPmd {
             v.coerceIn(-32767, 32767).toShort()
         }
     }
+
+    /** The strap's own time of the last value in the packet, in ns. */
+    fun timestampNs(data: ByteArray): Long = (0..7).fold(0L) { t, b -> t or ((data[1 + b].toLong() and 0xFF) shl (8 * b)) }
 }
 
 /**
- * Ordnet Pakete ohne eigene Position in die Zeit seit Beginn ein: Weicht die Ankunft um weniger als eine Sekunde
- * ab, schließt das Paket lückenlos an (Funkschwankung), sonst ist es eine Lücke.
+ * Places packets on the time line since the start of the recording. Consecutive packets join without a gap; how much is
+ * missing between two packets comes from the strap's own time stamps, or from the arrival times if those cannot be compared
+ * (strap was off in between).
+ *
+ * Always measured from the previous packet, never from the start: the H10 samples at 130 Hz ± 2 % (± 5 % in the cold), so a
+ * comparison with the clock since the start would report a gap of one second every minute although nothing is missing.
  */
 class PacketIndexer(private val sampleRateHz: Int) {
     private var end = -1L
+    private var lastAt = 0L
+    private var lastStrapNs = 0L
 
     fun reset() { end = -1 }
 
-    fun place(msSinceOrigin: Long, count: Int): Long {
-        val byClock = maxOf(0, msSinceOrigin * sampleRateHz / 1000 - count)
-        val first = when {
-            end < 0 -> byClock
-            byClock - end > sampleRateHz -> byClock
-            else -> end
-        }
+    /** Index of the first value of a packet with [count] values that arrived [msSinceOrigin] ms after the start. */
+    fun place(msSinceOrigin: Long, count: Int, strapNs: Long = 0): Long {
+        val first = if (end < 0) maxOf(0, msSinceOrigin * sampleRateHz / 1000 - count) else end + missing(msSinceOrigin, count, strapNs)
         end = first + count
+        lastAt = msSinceOrigin
+        lastStrapNs = strapNs
         return first
+    }
+
+    private fun missing(at: Long, count: Int, strapNs: Long): Long {
+        val arrivalMs = at - lastAt
+        val strapMs = (strapNs - lastStrapNs) / 1_000_000
+        val comparable = strapNs > 0 && lastStrapNs > 0 && strapMs > 0 && abs(strapMs - arrivalMs) < 10_000 + arrivalMs / 20
+        // a lost packet is 0.56 s; arrival times alone may be off by more than that
+        val (elapsedUs, tolerance) = if (comparable) (strapNs - lastStrapNs) / 1000 to sampleRateHz / 4 else arrivalMs * 1000 to sampleRateHz
+        val missing = (elapsedUs * sampleRateHz + 500_000) / 1_000_000 - count
+        return if (missing > tolerance) missing else 0
+    }
+}
+
+/** The radio side of an H10 (Android GATT or a replay). Answers go to [H10Strap]. */
+interface H10Radio {
+    /** Start connecting; false if there is no radio right now. */
+    fun open(): Boolean
+    fun close()
+}
+
+/** Everything about the H10 except the radio: state, reading packets, placing them in time, battery. */
+class H10Strap(private val radio: H10Radio) : StrapAdapter {
+    private class Arrival(var atMs: Long, val strapNs: Long, val values: ShortArray)
+
+    private val indexer = PacketIndexer(130)
+    private val inbox = ArrayList<Arrival>()
+    private var origin = -1L
+    private var startedAt = 0L
+    private var opened = false
+    private var linked = false
+    private var lost = false
+    private var lastDataAt = -1L
+
+    /** The strap has accepted the ECG start. */
+    var streaming = false
+        private set
+
+    @Volatile override var batteryPercent: Int? = null
+        private set
+
+    /** The link is up; subscribing and starting the ECG follow. */
+    fun onLinked(nowMs: Long) = synchronized(inbox) { startedAt = nowMs; linked = true; lost = false }
+
+    fun onStreaming() = synchronized(inbox) { streaming = true; lost = false; lastDataAt = -1 }
+
+    /** Message on the control channel: only the strap's answer tells whether the ECG really runs. */
+    fun onControl(data: ByteArray) {
+        when (PolarPmd.parseControl(data)) {
+            PolarPmd.Control.STARTED -> onStreaming()
+            PolarPmd.Control.REFUSED, PolarPmd.Control.STOPPED -> onLost()
+            null -> {}
+        }
+    }
+
+    fun onData(data: ByteArray, atMs: Long) {
+        val values = PolarPmd.parseEcg(data) ?: return
+        synchronized(inbox) { inbox += Arrival(atMs, PolarPmd.timestampNs(data), values); lastDataAt = atMs }
+    }
+
+    fun onBattery(percent: Int) { if (percent in 0..100) batteryPercent = percent }
+
+    /** The clock behind all `nowMs` was set: what has arrived already moves along. */
+    fun clockMoved(byMs: Long) = synchronized(inbox) {
+        inbox.forEach { it.atMs += byMs }
+        startedAt += byMs
+        if (lastDataAt >= 0) lastDataAt += byMs
+    }
+
+    fun onLost() = synchronized(inbox) { lost = true; streaming = false; linked = false }
+
+    /**
+     * Connects in the background; true as soon as values can arrive. Without an answer it starts over: after 10 s, or after
+     * 45 s once the link is up (the first subscription can wait for the pairing dialog).
+     */
+    override fun connect(nowMs: Long): Boolean {
+        synchronized(inbox) {
+            if (streaming) return true
+            if (opened && !lost && nowMs - startedAt < (if (linked) SETUP_MS else ANSWER_MS)) return false
+        }
+        close()
+        startedAt = nowMs
+        opened = radio.open()
+        return false
+    }
+
+    override fun read(nowMs: Long, originMs: Long): List<Packet> {
+        val got = synchronized(inbox) {
+            if (lastDataAt < 0) lastDataAt = nowMs // the stream has only just started
+            if (inbox.isEmpty() && nowMs - lastDataAt >= SILENCE_MS) onLost()
+            if (lost) throw StrapDisconnected()
+            inbox.toList().also { inbox.clear() }
+        }
+        if (originMs != origin) { origin = originMs; indexer.reset() }
+        return got.filter { it.atMs >= originMs }
+            .map { Packet(indexer.place(it.atMs - originMs, it.values.size, it.strapNs), it.values) }
+    }
+
+    fun close() {
+        if (opened) radio.close()
+        opened = false
+        synchronized(inbox) { streaming = false; linked = false; lost = false; inbox.clear() }
+    }
+
+    private companion object {
+        const val ANSWER_MS = 10_000L
+        const val SETUP_MS = 45_000L
+        /** The H10 sends a packet about every 0.6 s, also with bad contact. */
+        const val SILENCE_MS = 10_000L
     }
 }

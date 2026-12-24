@@ -1,40 +1,34 @@
 package de.ekgkaroo
 
-import android.Manifest
-import android.annotation.SuppressLint
 import android.app.Activity
 import android.app.AlertDialog
 import android.app.Dialog
-import android.bluetooth.BluetoothDevice
-import android.bluetooth.BluetoothManager
-import android.bluetooth.le.ScanCallback
-import android.bluetooth.le.ScanResult
 import android.content.Intent
-import android.content.pm.PackageManager
 import android.net.Uri
-import android.provider.Settings
-import android.os.Build
 import android.os.Bundle
 import android.os.Environment
 import android.os.Handler
 import android.os.Looper
 import android.os.StatFs
+import android.provider.Settings
 import android.util.Log
-import android.text.InputType
-import android.view.inputmethod.EditorInfo
-import android.widget.EditText
+import android.view.Gravity
+import android.view.View
+import android.widget.ImageView
 import android.widget.LinearLayout
-import android.widget.ProgressBar
 import android.widget.ScrollView
-import android.widget.Switch
 import android.widget.TextView
 import ekg.core.ContactState
 import ekg.core.ExportException
 import ekg.core.ExportResult
 import ekg.core.Exporter
+import ekg.core.FieldAction
+import ekg.core.FieldKind
 import ekg.core.Format
+import ekg.core.JournalContents
 import ekg.core.MarkerSource
 import ekg.core.MitBihSource
+import ekg.core.RecordingDetail
 import ekg.core.RecordingState
 import ekg.core.RecordingSummary
 import ekg.core.StartMode
@@ -46,7 +40,10 @@ import java.time.format.DateTimeFormatter
 import kotlin.concurrent.thread
 
 private const val NOT_MEDICAL = "Kein Medizinprodukt. Keine Diagnose, kein Ersatz für ärztliche Untersuchung. Bei Beschwerden zum Arzt."
+/** The page with the curve closes by itself: the ride page is what matters. */
+private const val CURVE_PAGE_MS = 10_000L
 
+/** All pages of the app, built in code: the strap, the recordings, the settings, and the curve during a ride. */
 class MainActivity : Activity() {
     private val app get() = application as App
     private val engine get() = app.engine
@@ -57,22 +54,25 @@ class MainActivity : Activity() {
     private var live: (() -> Unit)? = null
     private var scroller: ScrollView? = null
     private var shown = ""
-    private var previewUntil = 0L
-    private val found = LinkedHashMap<String, String>() // Adresse -> Name
-    private var scanUntil = 0L
+    private var curveUntil = 0L
+    private var recordings: List<RecordingSummary>? = null
+    private lateinit var search: StrapSearch
+    /** Pages with a live signal keep the strap connected. */
+    private val looking: () -> Unit = { runOnUiThread { live?.invoke() } }
 
     private val ticker = object : Runnable {
         override fun run() {
-            live?.invoke()
+            if (screen == "curve") live?.invoke()
             handler.postDelayed(this, 500)
         }
     }
 
     override fun onCreate(state: Bundle?) {
         super.onCreate(state)
-        screen = intent.getStringExtra("screen") ?: state?.getString("screen") ?: "list"
+        search = StrapSearch(this, app) { if (screen == "strap") show() }
+        screen = state?.getString("screen") ?: intent.getStringExtra("screen") ?: "list"
         detailId = state?.getString("detail")
-        if (screen == "preview") previewUntil = System.currentTimeMillis() + 10_000
+        if (screen == "curve") stayOnCurve()
     }
 
     override fun onNewIntent(intent: Intent) {
@@ -90,183 +90,296 @@ class MainActivity : Activity() {
         super.onResume()
         app.updates.onChange = { runOnUiThread { if (screen == "list" || screen == "settings") show() } }
         app.updates.check()
+        if (screen == "list") load()
         show()
         handler.post(ticker)
     }
 
     override fun onPause() {
         handler.removeCallbacks(ticker)
+        app.removeViewer(looking)
         app.updates.onChange = null
-        stopScan()
+        search.stop()
         super.onPause()
     }
 
     @Deprecated("Deprecated in Java")
     override fun onBackPressed() {
         when (screen) {
-            "detail", "exported", "export_error" -> open("list")
-            "contact" -> open("sensor")
+            "detail", "exported" -> open("list")
+            "export_error" -> open("detail")
+            "contact" -> open("strap")
+            "licenses" -> open("settings")
             else -> @Suppress("DEPRECATION") super.onBackPressed()
         }
     }
 
     private fun open(next: String) {
-        stopScan()
+        search.leave()
         screen = next
-        if (next == "preview") previewUntil = System.currentTimeMillis() + 10_000
+        if (next == "curve") stayOnCurve()
+        if (next == "list") load()
         show()
     }
 
-    /** Seite neu aufbauen: Inhalt oben scrollbar, unten die drei Reiter. */
+    private fun stayOnCurve() { curveUntil = System.currentTimeMillis() + CURVE_PAGE_MS }
+
+    /** Builds the page anew: the content scrolls, the three tabs stay below. */
     private fun show() {
         dialog?.dismiss(); dialog = null
-        // beim Neuzeichnen derselben Seite an der Stelle bleiben
+        // the same page again: stay where the reader is
         val y = if (shown == screen) scroller?.scrollY ?: 0 else 0
         shown = screen
         live = null
-        val page = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL; setPadding(dp(10), dp(8), dp(10), dp(10)) }
-        val root = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL; setBackgroundColor(getColor(R.color.bg)) }
-        page.isFocusableInTouchMode = true // sonst springt die Tastatur auf das Adressfeld
-        val scroll = ScrollView(this).apply { addView(page) }
+        if (screen == "contact" || screen == "curve") app.addViewer(looking) else app.removeViewer(looking)
+        if (app.prefs.noticeAccepted && screen == "curve") { setContentView(curve()); live?.invoke(); return }
+        val page = column(this).apply { setPadding(dp(10), dp(10), dp(10), dp(14)) }
+        if (!app.prefs.noticeAccepted) page.notice() else when (screen) {
+            "detail" -> page.detail()
+            "strap" -> page.strap()
+            "contact" -> page.contact()
+            "settings" -> page.settings()
+            "licenses" -> page.licenses()
+            else -> page.list() // also "exported" after a restart, when the result is gone
+        }
+        frame(page, tabs = app.prefs.noticeAccepted)
+        scroller?.post { scroller?.scrollTo(0, y) }
+        live?.invoke()
+    }
+
+    private fun frame(page: View, tabs: Boolean) {
+        val root = column(this).apply { setBackgroundColor(getColor(R.color.desk)); clipChildren = true } // the tabs stay in front
+        val scroll = ScrollView(this).apply { addView(page); isVerticalScrollBarEnabled = false }
         scroller = scroll
         root.addView(scroll, LinearLayout.LayoutParams(-1, 0, 1f))
-        if (!app.prefs.noticeAccepted) {
-            page.notice()
-        } else {
-            when (screen) {
-                "detail" -> page.detail()
-                "exported" -> page.list() // ohne Ergebnis (z. B. nach Neustart) zurück zur Liste
-                "sensor" -> page.sensor()
-                "contact" -> page.contact()
-                "settings" -> page.settings()
-                "preview" -> page.preview()
-                else -> page.list()
-            }
-            if (screen != "preview") root.addView(tabs())
+        if (tabs) {
+            root.addView(View(this).apply { setBackgroundColor(getColor(R.color.line)) }, LinearLayout.LayoutParams(-1, 1))
+            root.addView(tabs())
         }
         setContentView(root)
-        scroll.post { scroll.scrollTo(0, y) }
     }
 
     private fun tabs() = LinearLayout(this).apply {
-        setBackgroundColor(getColor(R.color.card))
-        val active = when (screen) { "sensor", "contact" -> "sensor"; "settings" -> "settings"; else -> "list" }
-        for ((key, label) in listOf("sensor" to "Gurt", "list" to "Aufzeichnungen", "settings" to "Einstellungen")) {
-            addView(TextView(context).apply {
-                text = label
-                textSize = 12f
-                gravity = android.view.Gravity.CENTER
-                setTextColor(getColor(if (key == active) R.color.primary else R.color.muted))
-                if (key == active) typeface = android.graphics.Typeface.DEFAULT_BOLD
-                minHeight = dp(44)
+        setPadding(dp(5), dp(4), dp(5), dp(4))
+        val active = when (screen) { "strap", "contact" -> "strap"; "settings", "licenses" -> "settings"; else -> "list" }
+        for ((key, name, icon) in listOf(
+            Triple("strap", "Gurt", R.drawable.ic_tab_strap),
+            Triple("list", "Aufzeichnungen", R.drawable.ic_tab_list),
+            Triple("settings", "Einstellungen", R.drawable.ic_tab_settings),
+        )) {
+            val on = key == active
+            addView(column(context).apply {
+                gravity = Gravity.CENTER
+                minimumHeight = dp(44)
+                if (on) setBackgroundResource(R.drawable.tab_on)
+                addView(ImageView(context).apply { setImageResource(icon); setColorFilter(getColor(if (on) R.color.rec else R.color.ink)) },
+                    LinearLayout.LayoutParams(dp(20), dp(18)))
+                addView(label(context, name, 10f, bold = on), LinearLayout.LayoutParams(-2, -2))
+                isClickable = true
+                isSelected = on
                 setOnClickListener { open(key) }
-            }, LinearLayout.LayoutParams(0, -2, if (key == "list") 1.3f else 1f))
+            }, LinearLayout.LayoutParams(0, -2, if (key == "list") 1.2f else 1f))
         }
     }
 
-    // --- Erster Start ---
+    // --- First start ---
 
     private fun LinearLayout.notice() {
-        text("Kein Medizinprodukt", 20f, bold = true, top = 8)
-        card {
+        heading("Kein Medizinprodukt")
+        sheet {
             text("Diese App zeichnet das EKG deines Brustgurts auf. Sie stellt keine Diagnose und ersetzt keine ärztliche Untersuchung.")
             text("Bei Beschwerden (Brustschmerz, Atemnot, Schwindel, Herzstolpern) Fahrt abbrechen und zum Arzt, im Notfall 112.", bold = true, top = 8)
             text("Die Daten bleiben auf diesem Gerät, bis du sie selbst exportierst oder löschst.", top = 8)
         }
-        button("Verstanden") { app.prefs.noticeAccepted = true; open("sensor") }
+        key("Verstanden", top = 12) { app.prefs.noticeAccepted = true; open("strap") }
     }
 
-    // --- Aufzeichnungen ---
+    // --- Recordings ---
+
+    /** Reading long rides takes a moment, so it never happens on the page itself. */
+    private fun load() {
+        thread {
+            Thread.sleep(app.delayMs)
+            val all = engine.store.list()
+            runOnUiThread { recordings = all; if (screen == "list" && !isFinishing) show() }
+        }
+    }
 
     private fun LinearLayout.list() {
-        text("Aufzeichnungen", 20f, bold = true)
+        heading("Aufzeichnungen")
+        val all = recordings
+        val free = Format.bytes(StatFs(filesDir.path).availableBytes)
+        when {
+            all == null -> text("Aufzeichnungen werden gelesen …", 12f, R.color.muted)
+            all.isEmpty() -> text("$free frei", 12f, R.color.muted)
+            else -> text("${if (all.size == 1) "1 Aufzeichnung" else "${all.size} Aufzeichnungen"} · " +
+                "${Format.bytes(all.sumOf { it.sizeBytes })} belegt · " + "$free frei".replace(' ', '\u00a0'), 12f, R.color.muted)
+        }
         app.updates.available?.let { r ->
-            card(R.drawable.card_warn) {
+            sheet(R.drawable.paper_warn) {
                 isClickable = true
                 setOnClickListener { open("settings") }
                 text("Neue Version ${r.version} verfügbar ›", 14f, R.color.warn, bold = true)
             }
         }
-        val items = engine.store.list()
-        val free = Format.bytes(StatFs(filesDir.path).availableBytes)
-        if (items.isEmpty()) {
-            text("$free frei", 12f, R.color.muted)
-            card {
-                text("Noch keine Aufzeichnung.", 15f, bold = true)
-                text(
-                    if (app.prefs.startMode == StartMode.WITH_RIDE) "Sie beginnt von selbst, sobald du eine Fahrt startest."
-                    else "Starte sie im EKG-Feld mit START.", top = 4,
-                )
-                if (app.demo) text("Noch ist kein Gurt gewählt: Bis dahin werden Beispieldaten aufgezeichnet.", color = R.color.warn, top = 4)
-                button("Gurt wählen") { open("sensor") }
-            }
-            return
+        if (all != null && all.isEmpty()) sheet {
+            text("Noch keine Aufzeichnung.", 15f, bold = true)
+            text(
+                if (app.prefs.startMode == StartMode.WITH_RIDE) "Sie beginnt von selbst, sobald du eine Fahrt startest."
+                else "Starte sie im EKG-Feld mit „Starten“.", top = 4,
+            )
+            if (app.demo) text("Noch ist kein Gurt gewählt: Bis dahin werden Beispieldaten aufgezeichnet.", color = R.color.warn, top = 4)
+            key("Gurt wählen") { open("strap") }
         }
-        text("${items.size} Stück · ${Format.bytes(items.sumOf { it.sizeBytes })} belegt · $free frei", 12f, R.color.muted)
-        text("Antippen für Export oder Löschen", 12f, R.color.muted)
-        for (s in items) card {
-            isClickable = true
-            setOnClickListener { detailId = s.id; open("detail") }
-            text("${Format.dateTime(s.startEpochMs)}   ${duration(s)}  ›", 15f, bold = true)
-            text("${s.strap ?: "Gurt unbekannt"} · ${Format.bytes(s.sizeBytes)} · ${s.markerCount} Marker", 12f, R.color.muted)
-            val (status, color) = status(s)
-            text(status, 12f, color, bold = true)
-        }
+        for (s in all.orEmpty()) torn(s)
+        text(NOT_MEDICAL, 11f, R.color.muted, top = 12)
     }
+
+    private fun LinearLayout.torn(s: RecordingSummary) {
+        val card = TornStrip(context)
+        card.setOnClickListener { detailId = s.id; open("detail") }
+        card.row {
+            setPadding(dp(8), dp(6), dp(12), dp(3))
+            addView(label(context, Format.day(s.startEpochMs, System.currentTimeMillis()), 14f, bold = true), LinearLayout.LayoutParams(0, -2, 1f))
+            addView(label(context, duration(s), 13f))
+        }
+        s.preview?.let { p -> card.addView(StripView(context, small = true).apply { show(p) }, LinearLayout.LayoutParams(-1, dp(40))) }
+        card.column {
+            setPadding(dp(8), dp(3), dp(12), dp(7))
+            row {
+                addView(label(context, if (s.markerCount == 1) "1 Marker" else "${s.markerCount} Marker", 12f, R.color.muted), LinearLayout.LayoutParams(0, -2, 1f))
+                if (sample(s)) addView(stamp(context)) else addView(label(context, s.strap ?: "Gurt unbekannt", 12f, R.color.muted))
+            }
+            val (status, color) = status(s)
+            text(status, 12f, color, top = 2)
+        }
+        addView(card, gap(context, 9))
+    }
+
+    private fun LinearLayout.column(content: LinearLayout.() -> Unit) = addView(column(context).apply(content))
+
+    private fun sample(s: RecordingSummary) = s.strap?.startsWith("Beispiel") == true
 
     private fun duration(s: RecordingSummary) = if (s.state == RecordingState.UNREADABLE) "?" else Format.duration(s.durationSec)
 
     private fun status(s: RecordingSummary): Pair<String, Int> {
         val export = if (s.exported) "exportiert" else "noch nicht exportiert"
         return when {
-            s.id == engine.activeId -> "● läuft gerade" to R.color.danger
-            s.state == RecordingState.UNREADABLE -> "⚠ Datei nicht lesbar" to R.color.danger
-            s.state == RecordingState.DAMAGED -> "⚠ beschädigt · $export" to R.color.warn
-            s.state == RecordingState.RECOVERED -> "↻ wiederhergestellt, Ende fehlt · $export" to R.color.warn
-            s.gapSeconds > 0 -> "⚠ Lücken ${Format.short(s.gapSeconds)} · $export" to R.color.warn
-            else -> "✓ komplett · $export" to R.color.good
+            s.id == engine.activeId -> "● läuft gerade" to R.color.rec
+            s.state == RecordingState.UNREADABLE -> "▲ Datei nicht lesbar" to R.color.rec
+            s.state == RecordingState.DAMAGED -> "▲ beschädigt · $export" to R.color.warn
+            s.state == RecordingState.RECOVERED -> "▲ gerettet, das Ende fehlt · $export" to R.color.warn
+            s.gapSeconds > 0 -> "▲ Lücken ${Format.short(s.gapSeconds)} · $export" to R.color.warn
+            else -> "✓ komplett · $export" to R.color.muted
         }
     }
 
+    // --- One recording ---
+
     private fun LinearLayout.detail() {
-        val id = detailId
-        val d = try { id?.let { engine.store.detail(it) } } catch (e: NoSuchElementException) { null }
-        if (d == null) return list()
+        val id = detailId ?: return list()
+        val s = recordings?.firstOrNull { it.id == id }
+        val back = label(context, "‹ Aufzeichnungen", 13f, bold = true).apply {
+            minHeight = dp(36); gravity = Gravity.CENTER_VERTICAL; setOnClickListener { open("list") }
+        }
+        addView(back)
+        val title = heading(if (s != null) Format.day(s.startEpochMs, System.currentTimeMillis()) else "")
+        val rest = column(context)
+        val sheet = StripView(context)
+        // the sheet is there at once, the line follows as soon as the file is read
+        addView(sheet, LinearLayout.LayoutParams(-1, dp(110)).apply { topMargin = dp(6); marginStart = -dp(10); marginEnd = -dp(10) })
+        addView(rest)
+        thread {
+            val d = try { engine.store.detail(id) } catch (e: NoSuchElementException) { null }
+            runOnUiThread {
+                if (screen != "detail" || detailId != id || isFinishing) return@runOnUiThread
+                if (d == null) return@runOnUiThread open("list")
+                title.text = Format.day(d.summary.startEpochMs, System.currentTimeMillis())
+                rest.reading(d, sheet)
+            }
+        }
+    }
+
+    private fun LinearLayout.reading(d: RecordingDetail, sheet: StripView) {
         val s = d.summary
-        text(Format.dateTime(s.startEpochMs), 20f, bold = true)
-        text("‹ Aufzeichnungen", 12f, R.color.muted).setOnClickListener { open("list") }
-        card {
+        val c = d.contents
+        val readable = c != null && c.sampleCount > 0
+        if (readable) strip(c!!, sheet, sample(s)) else sheet.visibility = View.GONE
+        val finished = s.id != engine.activeId
+        if (!finished) text("Export und Löschen gehen, sobald die Aufzeichnung beendet ist.", 12f, R.color.muted, top = 8)
+        else if (readable) key("Exportieren (EDF+ und CSV)") { export(s) }
+        else if (c != null) text("Vom Gurt kam kein Signal an, es gibt nichts zu exportieren.", 13f, top = 8)
+
+        val (status, color) = status(s)
+        text(status, 13f, color, bold = true, top = 10)
+        sheet {
             pair("Dauer", duration(s))
+            pair("Lücken", if (d.gaps.isEmpty()) "keine" else "${d.gaps.size} (${Format.short(s.gapSeconds)})", if (d.gaps.isEmpty()) R.color.ink else R.color.warn)
             pair("Gurt", s.strap ?: "unbekannt")
-            pair("Marker", s.markerCount.toString())
-            pair("Lücken", if (d.gaps.isEmpty()) "keine" else "${d.gaps.size} (${Format.short(s.gapSeconds)})",
-                if (d.gaps.isEmpty()) R.color.text else R.color.warn)
-            pair("Größe", Format.bytes(s.sizeBytes))
-            val (status, color) = status(s)
-            text(status, 12f, color, bold = true, top = 8)
+            pair("Marker", if (d.markers.isEmpty()) "keine" else "${d.markers.size}")
+            pair("Größe", Format.bytes(s.sizeBytes), last = true)
         }
-        if (s.id == engine.activeId) {
-            text("Export und Löschen gehen, sobald die Aufzeichnung beendet ist.", 12f, R.color.muted, top = 8)
-            return
+        if (finished) key("Aufzeichnung löschen …", Key.SECOND, top = 14) { confirmDelete(s.id) }
+        text(NOT_MEDICAL, 11f, R.color.muted, top = 12)
+    }
+
+    /** Six seconds at a time, pulled with the finger or turned with the keys; below the whole recording. */
+    private fun LinearLayout.strip(c: JournalContents, sheet: StripView, sample: Boolean) {
+        val count = resources.displayMetrics.widthPixels * RATE / Scale.PAGE.pxPerSec
+        var from = 0
+        lateinit var where: TextView
+        lateinit var overview: Overview
+        lateinit var scale: TextView
+        fun go(to: Int) {
+            from = to.coerceIn(0, maxOf(0, c.sampleCount - count))
+            sheet.show(c.strip(from, minOf(count, c.sampleCount)), from)
+            overview.show(from, count)
+            val a = from / RATE.toDouble()
+            where.text = "${Format.short(a)} – ${Format.short(minOf(a + count / RATE, c.sampleCount / RATE.toDouble()))} von ${Format.short(c.sampleCount / RATE.toDouble())}"
+            scale.text = "${sheet.scaleLabel()} · ungefiltert"
         }
-        if (s.state != RecordingState.UNREADABLE) button("Per USB exportieren") { export(s) }
-        button("Aufzeichnung löschen …", Button.DANGER, top = 20) { confirmDelete(s.id) }
+        row(4) {
+            where = label(context, "", 12f, R.color.muted)
+            addView(where, LinearLayout.LayoutParams(0, -2, 1f))
+            if (sample) addView(stamp(context))
+        }
+        scale = text("", 12f, R.color.muted, top = 1)
+        overview = Overview(context, c) { go(it) }
+        addView(overview, LinearLayout.LayoutParams(-1, dp(34)).apply { topMargin = dp(8) })
+        keys(key(context, "‹ Zurück", Key.SECOND) { go(from - count) }, key(context, "Weiter ›", Key.SECOND) { go(from + count) })
+        sheet.onPull { go(from + it) }
+        sheet.post { go((c.markers.firstOrNull()?.sampleIndex?.toInt() ?: 0) - count / 2) }
+
+        val shown = 4
+        fun LinearLayout.marks(all: Boolean) {
+            removeAllViews()
+            val list = if (all) c.markers else c.markers.take(shown)
+            list.forEachIndexed { i, m ->
+                pair("Marker ${i + 1}", "${Format.short(m.sampleIndex / RATE.toDouble())} ›", labelColor = R.color.pen) {
+                    go(m.sampleIndex.toInt() - count / 2)
+                    scroller?.scrollTo(0, 0)
+                }
+            }
+            if (!all && c.markers.size > shown) pair("Alle ${c.markers.size} Marker zeigen", "›", last = true) { marks(true) }
+        }
+        if (c.markers.isNotEmpty()) column { setPadding(0, dp(6), 0, 0); marks(false) }
     }
 
     private fun confirmDelete(id: String) {
         val p = engine.store.deletePrompt(id)
-        val box = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL; setPadding(dp(14), dp(14), dp(14), dp(14)); setBackgroundResource(R.drawable.card) }
+        val box = column(this).apply { setPadding(dp(14), dp(14), dp(14), dp(14)); setBackgroundResource(R.drawable.paper) }
         box.text("Aufzeichnung löschen?", 18f, bold = true)
-        box.text("${Format.dateTime(p.startEpochMs)} · ${Format.duration(p.durationSec)} wird vom Karoo gelöscht.", top = 6)
+        box.text("${Format.day(p.startEpochMs, System.currentTimeMillis())} · ${Format.duration(p.durationSec)} wird vom Karoo gelöscht.", top = 6)
         box.text(
             if (p.exported) "Schon exportiert. Die Dateien in Documents/EKG bleiben."
             else "Noch nicht exportiert: danach ist sie unwiederbringlich weg.",
-            color = if (p.exported) R.color.muted else R.color.danger, bold = !p.exported, top = 4,
+            color = if (p.exported) R.color.muted else R.color.rec, bold = !p.exported, top = 4,
         )
         val d = AlertDialog.Builder(this).setView(box).create()
-        box.button("Abbrechen", Button.SECONDARY) { d.dismiss() }
-        box.button("Aufzeichnung löschen", Button.DANGER) {
+        box.key("Abbrechen", Key.SECOND, top = 12) { d.dismiss() }
+        box.key("Aufzeichnung löschen", Key.ALERT) {
             engine.store.delete(id, confirmed = true)
+            recordings = recordings?.filter { it.id != id }
             d.dismiss()
             open("list")
         }
@@ -275,107 +388,73 @@ class MainActivity : Activity() {
         dialog = d
     }
 
-    // --- USB-Export ---
+    // --- Export ---
 
     private fun export(s: RecordingSummary) {
-        val name = DateTimeFormatter.ofPattern("yyyy-MM-dd_HHmm").withZone(ZoneId.systemDefault())
+        val name = DateTimeFormatter.ofPattern("yyyy-MM-dd_HHmmss").withZone(ZoneId.systemDefault())
             .format(Instant.ofEpochMilli(s.startEpochMs)) + if (s.strap == "Polar H10") "_H10" else "_Beispiel"
         val out = File(Environment.getExternalStoragePublicDirectory(Environment.DIRECTORY_DOCUMENTS), "EKG")
         screen = "exporting"
-        page("Export läuft …") {
-            addView(ProgressBar(context), LinearLayout.LayoutParams(dp(56), dp(56)).apply { topMargin = dp(12) })
-            text("Bitte warten, die App offen lassen.", 12f, R.color.muted, top = 8)
+        page {
+            heading("Export läuft …")
+            sheet { text("EDF+, CSV und Prüfsumme werden geschrieben. Bitte die App offen lassen.") }
         }
         thread {
             val result = runCatching {
-                Thread.sleep(app.exportDelayMs)
+                Thread.sleep(app.delayMs)
                 Exporter.export(File(app.recordings, "${s.id}.journal"), out, name)
             }
-            result.exceptionOrNull()?.let { Log.w("EKG", "Export gescheitert", it) }
+            result.exceptionOrNull()?.let { Log.w("EKG", "Export failed", it) }
             runOnUiThread { if (screen == "exporting") result.fold(::exported, ::exportFailed) }
         }
     }
 
-    /** Ergebnisseiten hängen am Ergebnis, nicht am Seitennamen. */
-    private fun page(title: String, color: Int = R.color.text, content: LinearLayout.() -> Unit) {
+    /** Pages that belong to a result, not to a name. */
+    private fun page(content: LinearLayout.() -> Unit) {
         live = null
-        val page = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL; setPadding(dp(10), dp(8), dp(10), dp(10)) }
-        page.text(title, 20f, color, bold = true)
-        page.content()
-        setContentView(ScrollView(this).apply { setBackgroundColor(getColor(R.color.bg)); addView(page) })
+        frame(column(this).apply { setPadding(dp(10), dp(10), dp(10), dp(14)); content() }, tabs = false)
     }
 
     private fun exported(r: ExportResult) {
         screen = "exported"
-        page("✓ Exportiert", R.color.good) {
-            val files = listOf(r.edf, r.csv, r.events, r.checksums)
-            text("${files.size} Dateien mit Prüfsumme", 12f, R.color.muted)
-            card {
+        page {
+            heading("Exportiert")
+            text("✓ 4 Dateien mit Prüfsumme", 13f, R.color.ok, bold = true, top = 2)
+            sheet {
                 text("Documents › EKG", 12f, R.color.muted)
-                for (f in files) {
-                    // Umbruch nur vor der Endung, nicht mitten in „ereignisse“
-                    text(f.name.replaceFirst(".", "\u200B."), 13f, bold = true, top = 4)
+                for (f in listOf(r.edf, r.csv, r.events, r.checksums)) {
+                    // break before the ending, not in the middle of a word
+                    text(f.name.replaceFirst(".", "\u200B."), 13f, bold = true, top = 5)
                     text(Format.bytes(f.length()), 11f, R.color.muted)
                 }
             }
-            card { text("Nächster Schritt: Karoo per USB-C an den Rechner stecken, Ordner „EKG“ kopieren.") }
-            button("Fertig") { open("list") }
+            sheet { text("Nächster Schritt: Karoo per USB-C an den Rechner stecken, Ordner „EKG“ kopieren.") }
+            key("Fertig", top = 12) { open("list") }
         }
     }
 
     private fun exportFailed(e: Throwable) {
         screen = "export_error"
-        page("⚠ Export gescheitert", R.color.danger) {
-            card {
-                text("Es wurde nichts Halbes abgelegt. Die Aufzeichnung ist unverändert auf dem Karoo.")
+        page {
+            heading("Export gescheitert")
+            sheet(R.drawable.paper_warn) {
+                text("▲ Es wurde nichts Halbes abgelegt. Die Aufzeichnung ist unverändert auf dem Karoo.", bold = true)
                 text(
                     if (e is ExportException) "Die Dateien ließen sich nicht schreiben. Ist der Speicher voll?"
                     else "Unerwarteter Fehler beim Schreiben.", top = 6,
                 )
             }
-            button("Noch einmal versuchen") { detailId?.let { id -> export(engine.store.detail(id).summary) } }
-            button("Zurück", Button.SECONDARY) { open("detail") }
+            key("Noch einmal versuchen", top = 12) { detailId?.let { id -> export(engine.store.detail(id).summary) } }
+            key("Zurück", Key.SECOND) { open("detail") }
         }
     }
 
-    // --- Sensor ---
-
-    private val btPermissions: Array<String>
-        get() = if (Build.VERSION.SDK_INT >= 31) arrayOf(Manifest.permission.BLUETOOTH_SCAN, Manifest.permission.BLUETOOTH_CONNECT)
-        else arrayOf(Manifest.permission.ACCESS_FINE_LOCATION)
-
-    private fun bluetooth() = getSystemService(BluetoothManager::class.java).adapter
-
-    private fun permitted() = btPermissions.all { checkSelfPermission(it) == PackageManager.PERMISSION_GRANTED }
-
-    private val scan = object : ScanCallback() {
-        @SuppressLint("MissingPermission")
-        override fun onScanResult(type: Int, result: ScanResult) {
-            val name = result.device.name ?: result.scanRecord?.deviceName ?: return
-            if (name.startsWith("Polar H10") && found.put(result.device.address, name) == null && screen == "sensor") show()
-        }
-    }
-
-    @SuppressLint("MissingPermission")
-    private fun startScan() {
-        found.clear()
-        found.putAll(app.testStraps)
-        scanUntil = System.currentTimeMillis() + 10_000
-        try { bluetooth()?.bluetoothLeScanner?.startScan(scan) } catch (e: SecurityException) { Log.w("EKG", "Suche", e) }
-    }
-
-    @SuppressLint("MissingPermission")
-    private fun stopScan() {
-        if (scanUntil == 0L) return
-        scanUntil = 0
-        try { bluetooth()?.bluetoothLeScanner?.stopScan(scan) } catch (e: SecurityException) { Log.w("EKG", "Suche", e) }
-    }
+    // --- Strap ---
 
     override fun onRequestPermissionsResult(code: Int, permissions: Array<String>, results: IntArray) {
-        if (screen != "sensor") return
-        if (permitted()) startScan()
-        // nach zweimaligem Ablehnen fragt Android nicht mehr: dann in die App-Einstellungen
-        else if (permissions.none { shouldShowRequestPermissionRationale(it) }) startActivity(
+        if (screen != "strap") return
+        // after the second refusal Android does not ask any more, then only its own settings help
+        if (!search.permitted && permissions.none { shouldShowRequestPermissionRationale(it) }) startActivity(
             Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS, Uri.fromParts("package", packageName, null)))
         show()
     }
@@ -386,194 +465,237 @@ class MainActivity : Activity() {
         open("contact")
     }
 
-    @SuppressLint("MissingPermission")
-    private fun LinearLayout.sensor() {
-        text("EKG-Gurt wählen", 20f, bold = true)
+    private fun LinearLayout.strap() {
+        heading("Gurt wählen")
         if (engine.activeId != null) {
             text("Während der Aufzeichnung bleibt der Gurt: ${app.strapName}.", top = 6)
             return
         }
-        val bt = bluetooth()
         when {
-            bt == null || !bt.isEnabled || app.testBluetoothOff -> card(R.drawable.card_warn) {
-                text("Bluetooth ist aus", 15f, R.color.warn, bold = true)
+            !search.radioOn -> sheet(R.drawable.paper_warn) {
+                text("▲ Bluetooth ist aus", 15f, R.color.warn, bold = true)
                 text("Ohne Bluetooth findet der Karoo den Gurt nicht. Schalte es in den Karoo-Einstellungen ein.", top = 4)
-                button("Noch einmal prüfen", Button.SECONDARY) { show() }
+                key("Noch einmal prüfen", Key.SECOND) { show() }
             }
-            !permitted() -> card {
+            !search.permitted -> sheet {
                 text("Für die Gurtsuche braucht die App das Bluetooth-Recht.")
-                button("Recht geben") { requestPermissions(btPermissions, 1) }
+                key("Recht geben") { requestPermissions(search.permissions, 1) }
             }
             else -> {
-                if (scanUntil == 0L && found.isEmpty()) startScan()
-                val status = text("", 12f, R.color.muted)
-                fun searching() = System.currentTimeMillis() < scanUntil
-                for ((address, name) in found) card(if (address == app.prefs.strapAddress) R.drawable.card_rec else R.drawable.card) {
-                    text(name, 15f, bold = true)
-                    text("EKG 130 Hz", 12f, R.color.muted)
-                    button("Verbinden") { choose(address) }
+                search.startOnce()
+                text(if (search.running) "Suche läuft … ${search.found.size} gefunden" else "${search.found.size} gefunden", 12f, R.color.muted)
+                for ((address, name) in search.found) {
+                    val chosen = address == app.prefs.strapAddress
+                    sheet(if (chosen) R.drawable.paper_chosen else R.drawable.paper) {
+                        text(name, 15f, bold = true)
+                        text(if (chosen) "✓ gewählt · EKG 130 Hz" else "EKG 130 Hz", 12f, R.color.muted)
+                        key("Verbinden") { choose(address) }
+                    }
                 }
-                val none = card(R.drawable.card_warn) {
-                    text("Kein Gurt gefunden", 15f, R.color.warn, bold = true)
-                    text("Gurt anlegen und Elektroden anfeuchten, er schaltet erst am Körper ein. Andere gekoppelte Geräte trennen.", top = 4)
-                    button("Noch einmal suchen", Button.SECONDARY) { startScan(); show() }
+                if (!search.running && search.found.isEmpty()) sheet(R.drawable.paper_warn) {
+                    text("▲ Kein Gurt gefunden", 15f, R.color.warn, bold = true)
+                    text(if (search.failed) "Die Suche ließ sich nicht starten. Bluetooth aus- und wieder einschalten, dann noch einmal suchen."
+                        else "Gurt anlegen und Elektroden anfeuchten, er schaltet erst am Körper ein. Andere gekoppelte Geräte trennen.", top = 4)
+                    key("Noch einmal suchen", Key.SECOND) { search.start(); show() }
                 }
-                live = {
-                    status.text = if (searching()) "Suche läuft … ${found.size} gefunden" else "${found.size} gefunden"
-                    none.visibility = if (!searching() && found.isEmpty()) android.view.View.VISIBLE else android.view.View.GONE
-                }
-                live?.invoke()
             }
         }
-        card(if (app.demo) R.drawable.card_rec else R.drawable.card) {
-            text("Beispieldaten", 15f, bold = true)
-            text("Nachgespieltes Signal zum Ausprobieren ohne Gurt. Kein EKG von dir.", 12f, R.color.muted)
-            button("Mit Beispieldaten prüfen", Button.SECONDARY) { choose(null) }
-            button("Mit Forschungs-EKG prüfen", Button.SECONDARY) { choose(MITBIH) }
-            text(MitBihSource.ATTRIBUTION, 10f, R.color.muted, top = 4)
+        sheet(if (app.demo) R.drawable.paper_chosen else R.drawable.paper, top = 12) {
+            row {
+                addView(label(context, "Ohne Gurt ausprobieren", 14f, bold = true), LinearLayout.LayoutParams(0, -2, 1f))
+            }
+            addView(stamp(context), LinearLayout.LayoutParams(-2, -2).apply { topMargin = dp(6); bottomMargin = dp(4) })
+            text("Nachgespieltes Signal. Kein EKG von dir.", 12f, R.color.muted)
+            key("Mit Beispieldaten prüfen", Key.SECOND) { choose(null) }
+            key("Mit Forschungs-EKG prüfen", Key.SECOND) { choose(MITBIH) }
+            text(MitBihSource.ATTRIBUTION, 10f, R.color.muted, top = 6)
         }
     }
 
     private fun LinearLayout.contact() {
-        text("Kontakt prüfen", 20f, bold = true)
+        heading("Kontakt prüfen")
         text("${app.strapName} · noch keine Aufzeichnung", 12f, R.color.muted)
-        val trace = TraceView(context) { engine.recentSamples(6) }
-        card { addView(trace, LinearLayout.LayoutParams(-1, dp(56))) }
+        if (app.demo) addView(stamp(context), LinearLayout.LayoutParams(-2, -2).apply { topMargin = dp(6) })
+        val strip = StripView(context).apply { live = true }
+        addView(strip, LinearLayout.LayoutParams(-1, dp(92)).apply { topMargin = dp(8); marginStart = -dp(10); marginEnd = -dp(10) })
+        val scale = text("", 11f, R.color.muted, top = 3)
         lateinit var state: TextView
         lateinit var beats: TextView
         lateinit var hint: TextView
-        card {
-            state = text("", 20f, bold = true)
-            beats = text("", 13f, top = 4)
-            hint = text("", 12f, R.color.muted)
+        sheet {
+            state = text("", 19f, bold = true)
+            beats = text("", 13f, top = 3)
+            hint = text("", 12f, R.color.muted, top = 2)
         }
-        button("Fertig") { open("list") }
-        button("Noch einmal prüfen", Button.SECONDARY) { engine.applySettings(); open("contact") }
+        key("Fertig", top = 12) { open("list") }
+        key("Noch einmal prüfen", Key.SECOND) { engine.applySettings(); open("contact") }
         live = {
             val c = engine.contactState()
-            val (label, color) = when (c) {
-                ContactState.CHECKING -> "Wird geprüft …" to R.color.text
-                ContactState.GOOD -> "▂▄▆█ Gut" to R.color.good
-                ContactState.POOR -> "▂ Schlecht" to R.color.warn
-                ContactState.NONE -> "Kein Signal" to R.color.danger
+            val (name, color) = when (c) {
+                ContactState.CHECKING -> "○ Wird geprüft …" to R.color.ink
+                ContactState.GOOD -> "● Kontakt gut" to R.color.ok
+                ContactState.POOR -> "▲ Kontakt schlecht" to R.color.warn
+                ContactState.NONE -> "✕ Kein Signal" to R.color.rec
             }
-            state.text = label
+            state.text = name
             state.setTextColor(getColor(color))
             val values = engine.recentSamples(10)
-            beats.text = if (c == ContactState.GOOD && values.size >= 1300) "Herzschläge erkannt: ${countBeats(values, 130)} in 10 s" else ""
+            beats.text = if (c == ContactState.GOOD && values.size >= 1300) "Herzschläge erkannt: ${countBeats(values, RATE)} in 10 s" else ""
+            beats.visibility = if (beats.text.isEmpty()) View.GONE else View.VISIBLE
             hint.text = when (c) {
                 ContactState.POOR -> "Gurt anfeuchten, fester anlegen, direkt auf die Haut."
                 ContactState.NONE -> "Sitzt der Gurt am Körper? Ist er in der Nähe?"
                 ContactState.CHECKING -> "Dauert etwa 10 Sekunden. Ruhig sitzen."
-                ContactState.GOOD -> "Der Gurt sitzt gut."
+                ContactState.GOOD -> if (app.demo) "Nachgespielt, es ist kein Gurt verbunden." else "Der Gurt sitzt gut."
             }
-            trace.invalidate()
+            strip.show(engine.recentStrip(strip.count))
+            scale.text = strip.scaleLabel()
         }
-        live?.invoke()
     }
 
-    // --- Einstellungen ---
+    // --- Settings ---
 
     private fun LinearLayout.settings() {
-        text(NOT_MEDICAL, 11f, R.color.muted)
+        heading("Einstellungen")
+        if (engine.activeId != null) text("Änderungen am Start gelten ab der nächsten Aufzeichnung.", 12f, R.color.warn, top = 4)
         if (app.updates.available != null) version()
-        text("Start der Aufzeichnung", 20f, bold = true, top = 8)
+        text("Start der Aufzeichnung", 15f, bold = true, top = 10)
         for ((mode, title, sub) in listOf(
             Triple(StartMode.WITH_RIDE, "Mit der Fahrt", "Empfohlen. Nichts zu vergessen."),
             Triple(StartMode.MANUAL, "Von Hand", "Start und Stopp im EKG-Feld."),
         )) {
             val on = app.prefs.startMode == mode
-            card(if (on) R.drawable.card_rec else R.drawable.card) {
+            sheet(if (on) R.drawable.paper_chosen else R.drawable.paper) {
                 isClickable = true
                 setOnClickListener { app.prefs.startMode = mode; engine.applySettings(); show() }
-                text((if (on) "◉ " else "○ ") + title, 15f, bold = true)
+                text((if (on) "◉ " else "○ ") + title, 14f, bold = true)
                 text(sub, 12f, R.color.muted)
             }
         }
-        card {
-            addView(Switch(context).apply {
-                text = "Bei Pause von Hand anhalten"
-                textSize = 14f
-                setTextColor(getColor(R.color.text))
-                isChecked = app.prefs.stopOnManualPause
-                setOnCheckedChangeListener { _, v -> app.prefs.stopOnManualPause = v; engine.applySettings() }
-            })
+        sheet {
+            toggle("Bei Pause von Hand anhalten", app.prefs.stopOnManualPause) { app.prefs.stopOnManualPause = it; engine.applySettings() }
             text("Auto-Pause (Ampel) hält nie an.", 12f, R.color.muted)
         }
-        card {
-            text("Controller-Taste", 15f, bold = true)
-            text("In den Karoo-Einstellungen eine Taste mit „EKG-Marker setzen“ belegen. Die Rundentaste markiert immer.", 12f, R.color.muted)
+        text("EKG-Feld", 15f, bold = true, top = 14)
+        sheet {
+            toggle("Kurve im großen Feld", app.prefs.curveInField) { app.prefs.curveInField = it; app.wake() }
+            text("Alle 5 Sekunden ein neues Bild. Wie viel Akku das kostet, ist noch nicht gemessen.", 12f, R.color.muted)
         }
-        if (engine.activeId != null) text("Änderungen gelten ab der nächsten Aufzeichnung.", 12f, R.color.warn, top = 6)
+        sheet {
+            text("Controller-Taste", 14f, bold = true)
+            text("In den Karoo-Einstellungen eine Taste mit „EKG-Marker setzen“ belegen. Die Rundentaste markiert immer.", 12f, R.color.muted, top = 2)
+        }
         if (app.updates.available == null) version()
+        sheet {
+            isClickable = true
+            setOnClickListener { open("licenses") }
+            text("Lizenzen und Quellen ›", 14f, bold = true)
+        }
+        text(NOT_MEDICAL, 11f, R.color.muted, top = 12)
     }
 
-    // --- Version und Updates ---
-
     private fun LinearLayout.version() {
+        text("Version", 15f, bold = true, top = 14)
         val release = app.updates.available
-        card(if (release != null) R.drawable.card_warn else R.drawable.card) {
+        sheet(if (release != null) R.drawable.paper_warn else R.drawable.paper) {
             if (release != null) {
                 text("Neue Version ${release.version} verfügbar", 15f, R.color.warn, bold = true)
                 release.notes?.let { text(it, 12f, top = 2) }
-                // Der Karoo selbst kennt nur die beim Bauen eingebaute Adresse, nicht eine hier eingetippte
-                val how = if (app.prefs.manifestUrl == BuildConfig.MANIFEST_URL) "in der App-Verwaltung des Karoo aktualisieren"
-                    else "wie beim ersten Mal vom Rechner aus"
-                text("Installieren: $how. Die App nicht löschen: dabei gingen die Aufzeichnungen verloren.", 12f, R.color.muted, top = 4)
-            } else {
-                text("Version und Updates", 15f, bold = true)
+                text("Installieren: in der App-Verwaltung des Karoo aktualisieren. Die App nicht löschen: dabei gingen die Aufzeichnungen verloren.", 12f, R.color.muted, top = 4)
             }
-            text("Installiert: ${BuildConfig.VERSION_NAME}", 12f, R.color.muted, top = 4)
-            val url = EditText(context).apply {
-                setText(app.prefs.manifestUrl)
-                hint = "Adresse der manifest.json"
-                textSize = 12f
-                setSingleLine()
-                inputType = InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_VARIATION_URI
-                imeOptions = EditorInfo.IME_ACTION_DONE
-                setTextColor(getColor(R.color.text))
-                setHintTextColor(getColor(R.color.muted))
-            }
-            addView(url, gap(2))
-            app.updates.status()?.let { text(it, 12f, if (app.updates.error != null) R.color.warn else R.color.muted) }
-            button("Nach neuer Version suchen", Button.SECONDARY) {
-                app.prefs.manifestUrl = url.text.toString().trim()
-                app.updates.check(force = true)
-                show()
-            }
+            text("Installiert: ${BuildConfig.VERSION_NAME}", 13f, top = if (release != null) 4 else 0)
+            if (app.updates.source.isEmpty()) return@sheet
+            toggle("Nach neuen Versionen suchen", app.prefs.searchUpdates) { app.prefs.searchUpdates = it; app.updates.check(force = true); show() }
+            text("Fragt höchstens alle 6 Stunden bei GitHub nach. Gesendet wird dabei nichts über dich oder dein EKG.", 12f, R.color.muted)
+            app.updates.status()?.let { text(it, 12f, if (app.updates.error != null) R.color.warn else R.color.ink, top = 6) }
+            if (app.prefs.searchUpdates) key("Jetzt suchen", Key.SECOND) { app.updates.check(force = true); show() }
         }
     }
 
-    // --- Vorschau (10 s) ---
+    private fun LinearLayout.licenses() {
+        addView(label(context, "‹ Einstellungen", 13f, bold = true).apply {
+            minHeight = dp(36); gravity = Gravity.CENTER_VERTICAL; setOnClickListener { open("settings") }
+        })
+        heading("Lizenzen und Quellen")
+        for ((name, what) in listOf(
+            "EKG ${BuildConfig.VERSION_NAME}" to "Freie Software unter der GNU Affero General Public License 3. Der Quelltext liegt auf GitHub: MagicalWig34653/ekg-karoo.",
+            "karoo-ext" to "Schnittstelle zum Karoo von SRAM/Hammerhead, Apache-Lizenz 2.0.",
+            "Forschungs-EKG" to MitBihSource.ATTRIBUTION,
+            "Schrift B612" to assets.open("licenses/B612-OFL.txt").bufferedReader().use { it.readText() },
+        )) sheet {
+            text(name, 14f, bold = true)
+            text(what, 12f, R.color.muted, top = 2)
+        }
+    }
 
-    private fun LinearLayout.preview() {
-        text("EKG-Vorschau", 20f, bold = true)
-        val sub = text("", 12f, R.color.muted)
-        val trace = TraceView(context) { engine.recentSamples(6) }
-        lateinit var off: TextView
-        card {
-            off = text("", 11f, R.color.muted)
-            addView(trace, LinearLayout.LayoutParams(-1, dp(90)))
-        }
+    // --- The curve during a ride ---
+
+    /** The last six seconds on two strips of three, like in the field; no scrolling, everything on one page. */
+    private fun curve(): View {
+        val root = column(this).apply { setBackgroundColor(getColor(R.color.paper)) }
         lateinit var state: TextView
-        lateinit var gaps: TextView
-        card {
-            state = text("", 16f, bold = true)
-            gaps = text("", 12f, R.color.muted, top = 4)
+        lateinit var note: TextView
+        root.column {
+            setPadding(dp(7), dp(5), dp(7), dp(4))
+            row {
+                addView(label(context, "‹ Kurve", 17f, bold = true).apply {
+                    minHeight = dp(34); gravity = Gravity.CENTER_VERTICAL; setOnClickListener { finish() }
+                }, LinearLayout.LayoutParams(0, -2, 1f))
+                addView(if (app.demo) stamp(context) else label(context, "letzte 6 s", 12f, bold = true))
+            }
+            row {
+                state = label(context, "", 13f, bold = true)
+                addView(state, LinearLayout.LayoutParams(0, -2, 1f))
+                note = label(context, "", 12f, R.color.muted)
+                addView(note)
+            }
         }
-        if (engine.activeId != null) button("⚑ Marker setzen") { engine.marker(MarkerSource.FIELD_TAP) }
-        button("Zurück zur Fahrtseite", Button.SECONDARY) { finish() }
+        val older = StripView(this, Scale.FIELD)
+        val newer = StripView(this, Scale.FIELD).apply { live = true }
+        root.addView(older, LinearLayout.LayoutParams(-1, 0, 1f))
+        root.addView(View(this).apply { setBackgroundColor(getColor(R.color.ink)) }, LinearLayout.LayoutParams(-1, dp(1)))
+        root.addView(newer, LinearLayout.LayoutParams(-1, 0, 1f))
+        val below = column(this).apply { setBackgroundColor(getColor(R.color.desk)); setPadding(dp(7), dp(4), dp(7), dp(7)) }
+        val values = below.text("", 11f, R.color.muted)
+        val left = below.text("", 11f, R.color.muted)
+        lateinit var stop: TextView
+        val keys = below.keys(
+            key(this, "■ STOPP", Key.SECOND) { stayOnCurve(); app.act("stop"); live?.invoke() }.also { stop = it },
+            key(this, "Marker", Key.MARKER) { stayOnCurve(); engine.marker(MarkerSource.FIELD_TAP); live?.invoke() }, leftWeight = 0.7f, top = 5)
+        root.addView(below)
         live = {
-            val left = (previewUntil - System.currentTimeMillis() + 999) / 1000
-            if (left <= 0) finish()
+            val seconds = (curveUntil - System.currentTimeMillis() + 999) / 1000
             val f = engine.field()
-            sub.text = "${app.strapName} · 130 Hz · ${f.title}"
-            off.text = "letzte 6 s · schaltet sich in $left s aus"
-            state.text = f.headline
-            state.setTextColor(getColor(if (f.contact == ContactState.POOR) R.color.warn else R.color.text))
-            gaps.text = "${f.savedText ?: ""} · Lücken: ${f.gapText} · ${f.markerText}"
-            trace.invalidate()
+            if (seconds <= 0 || f.kind == FieldKind.STOPPED) finish()
+            left.text = "Die Seite schließt in $seconds s."
+            val armed = f.kind == FieldKind.STOP_ARMED
+            state.text = when {
+                f.contact == ContactState.GOOD && !armed -> "● ${f.headline}"
+                f.kind == FieldKind.POOR -> "▲ ${f.headline}"
+                f.kind == FieldKind.STRAP_LOST -> "✕ ${f.headline}"
+                else -> f.headline
+            }
+            state.setTextColor(getColor(when {
+                armed -> R.color.ink
+                f.kind == FieldKind.POOR -> R.color.warn
+                f.kind == FieldKind.STRAP_LOST -> R.color.rec
+                f.contact == ContactState.GOOD -> R.color.ok
+                else -> R.color.ink
+            }))
+            note.text = f.elapsedMs?.let { Format.duration(it / 1000.0) } ?: ""
+            val n = newer.count
+            val both = engine.recentStrip(older.count + n)
+            val split = maxOf(0, both.samples.size - n)
+            older.show(ekg.core.Strip(both.samples.copyOfRange(0, split), both.markers.filter { it.first < split }))
+            newer.show(ekg.core.Strip(both.samples.copyOfRange(split, both.samples.size), both.markers.filter { it.first >= split }.map { (at, i) -> at - split to i }))
+            values.text = "${newer.scaleLabel()} · Lücken: ${f.gapText} · ${f.markerText.substringBefore(" · ")}"
+            keys.visibility = if (FieldAction.MARKER in f.actions) View.VISIBLE else View.GONE
+            stop.text = if (armed) "■ Ja, stoppen" else "■ STOPP"
+            val room = stop.layoutParams as LinearLayout.LayoutParams
+            (if (armed) 1f else 0.7f).let { if (room.weight != it) { room.weight = it; stop.requestLayout() } }
+            stop.setBackgroundResource(if (armed) R.drawable.key_alert else R.drawable.key_second)
+            stop.setTextColor(getColor(if (armed) R.color.on_rec else R.color.ink))
         }
-        live?.invoke()
+        return root
     }
 }

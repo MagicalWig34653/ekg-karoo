@@ -5,8 +5,8 @@ pluginManagement {
         google()
     }
 }
-// karoo-ext liegt nur auf GitHub Packages. Zugang (Lino, Frage E74CE52E): die vorhandene gh-Anmeldung, nur zum
-// Lesen dieser einen Bibliothek; nichts davon steht im Repo. Ersatzweg: Umgebungsvariable GITHUB_TOKEN.
+// karoo-ext is only on GitHub Packages, and GitHub wants a login even for public packages: $GITHUB_TOKEN, otherwise the
+// login of the gh command line tool (needs the scope read:packages).
 val githubToken: String by lazy {
     System.getenv("GITHUB_TOKEN")?.takeIf { it.isNotBlank() }
         ?: providers.exec { commandLine("gh", "auth", "token") }.standardOutput.asText.get().trim()

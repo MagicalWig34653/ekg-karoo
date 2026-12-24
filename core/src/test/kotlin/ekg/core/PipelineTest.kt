@@ -13,7 +13,7 @@ class PipelineTest {
         override fun read(nowMs: Long, originMs: Long): List<Packet> = emptyList()
     }
 
-    @Test fun `Wiederverbinden mit wachsendem Abstand bis 15 s`() {
+    @Test fun `reconnecting with growing intervals up to 15 s`() {
         val start = now
         val d = dir()
         val session = RecordingSession(d, { now }); session.onRideStart()
@@ -21,12 +21,12 @@ class PipelineTest {
         val p = StrapPipeline(ad, session) { now }
         repeat(100) { p.tick(); now += 1000 }
         val rel = ad.attempts.map { it - start }
-        // erster Versuch sofort, dann 1, 2, 4, 8, 15, 15 … s Abstand (Tickraster 1 s)
+        // first attempt at once, then 1, 2, 4, 8, 15, 15 … s apart (tick grid 1 s)
         assertEquals(listOf(0L, 1000L, 3000L, 7000L, 15000L, 30000L, 45000L, 60000L, 75000L, 90000L), rel.take(10))
         assertEquals(LinkState.RECONNECTING, p.link)
     }
 
-    @Test fun `Funkaussetzer ergibt eine ehrliche Luecke und nichts Erfundenes - E2E bis zum Export`() {
+    @Test fun `a radio dropout gives an honest gap and nothing made up - E2E up to the export`() {
         val d = dir()
         val session = RecordingSession(d, { now }); session.onRideStart()
         val strap = SimulatedStrap(EcgSimulator(seed = 21), outagesMs = listOf(20_000L..50_000L))
@@ -41,19 +41,19 @@ class PipelineTest {
         assertEquals(JournalStatus.COMPLETE, c.status)
         assertEquals(1, c.gaps.size)
         val g = c.gaps.single()
-        assertTrue(g.afterIndex <= 20 * 130L && g.afterIndex >= 18 * 130L, "Lückenbeginn ${g.afterIndex}")
-        assertTrue(g.nextIndex >= 50 * 130L && g.nextIndex <= 66 * 130L, "Lückenende ${g.nextIndex}")   // Aussetzer 30 s + Wartezeit bis 15 s
+        assertTrue(g.afterIndex <= 20 * 130L && g.afterIndex >= 18 * 130L, "gap start ${g.afterIndex}")
+        assertTrue(g.nextIndex >= 50 * 130L && g.nextIndex <= 66 * 130L, "gap end ${g.nextIndex}")   // dropout 30 s + up to 15 s of waiting
         assertEquals(g.nextIndex - g.afterIndex, c.gapSamples)
         assertEquals((g.nextIndex - g.afterIndex).toDouble() / 130, st.gapSeconds, 1e-9)
-        // jeder gespeicherte Wert ist der echte Wert der Quelle an dieser Stelle
+        // every saved value is the real value of the source at that spot
         val ref = EcgSimulator(seed = 21).next(130 * 125)
         c.samples.forEach { b -> b.values.forEachIndexed { i, v -> assertEquals(ref[(b.firstIndex + i).toInt()], v) } }
-        // Export zeigt die Lücke
+        // the export shows the gap
         val res = Exporter.export(File(d, "$id.journal"), File(d, "usb"), id)
         assertTrue(res.events.readLines().any { it.startsWith("luecke,${g.afterIndex},") })
     }
 
-    @Test fun `Gurt war am Start noch nicht da - Luecke am Anfang`() {
+    @Test fun `strap not there yet at the start - gap at the beginning`() {
         val d = dir()
         val session = RecordingSession(d, { now }); session.onRideStart()
         val strap = SimulatedStrap(EcgSimulator(seed = 22), outagesMs = listOf(0L..4_500L))
@@ -62,12 +62,12 @@ class PipelineTest {
         session.onRideEnd()
         val c = JournalReader.read(File(d, "${session.id}.journal"))
         assertTrue(c.samples.first().firstIndex > 0)
-        assertTrue(c.gaps.isEmpty()) // Anfangslücke ist kein Sprung zwischen Blöcken, sie steht im Export
+        assertTrue(c.gaps.isEmpty()) // a gap at the start is no jump between blocks, it shows in the export
         val res = Exporter.export(File(d, "${session.id}.journal"), File(d, "usb"), "x")
         assertTrue(res.events.readLines().any { it.startsWith("luecke,0,") })
     }
 
-    @Test fun `waehrend STOPP wird nichts gespeichert und beim Weiter steht die Luecke`() {
+    @Test fun `nothing is saved during STOP and resuming shows the gap`() {
         val d = dir()
         val session = RecordingSession(d, { now }); session.onRideStart()
         val strap = SimulatedStrap(EcgSimulator(seed = 23), outagesMs = emptyList())
@@ -83,7 +83,7 @@ class PipelineTest {
         assertTrue(c.gapSamples in (19 * 130L)..(21 * 130L), "${c.gapSamples}")
     }
 
-    @Test fun `Kontaktampel am Gurt-Strom`() {
+    @Test fun `contact light on the strap stream`() {
         val d = dir()
         val session = RecordingSession(d, { now }); session.onRideStart()
         val strap = SimulatedStrap(EcgSimulator(seed = 24), emptyList())
@@ -94,7 +94,7 @@ class PipelineTest {
         assertEquals(ContactState.GOOD, p.contact.state())
     }
 
-    @Test fun `Marker wird ueber die Session gesetzt waehrend die Pipeline laeuft`() {
+    @Test fun `a marker is set through the session while the pipeline runs`() {
         val d = dir()
         val session = RecordingSession(d, { now }); session.onRideStart()
         val p = StrapPipeline(SimulatedStrap(EcgSimulator(seed = 25), emptyList()), session) { now }

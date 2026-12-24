@@ -1,6 +1,7 @@
 package ekg.core
 
 import java.io.File
+import java.io.IOException
 import java.time.Instant
 import java.time.ZoneOffset
 import java.time.format.DateTimeFormatter
@@ -10,10 +11,10 @@ enum class StartMode { WITH_RIDE, MANUAL }
 enum class StopResult { ARMED, STOPPED, IGNORED }
 
 /**
- * Ablauf einer Aufzeichnung für die Karoo-Erweiterung (ohne Android):
- * Start mit der Fahrt (Standard) oder von Hand, STOPP erst beim zweiten Tippen, danach [RESUME_WINDOW_MS]
- * lang „Weiter aufzeichnen“ in derselben Datei. Das Journal bleibt in dieser Zeit offen (absturzsicher,
- * [RecordingStore.recoverAll] rettet es). Das Ende der Fahrt schließt sofort. Die Zeit kommt von [clock].
+ * Life cycle of a recording for the Karoo extension (without Android):
+ * start with the ride (default) or by hand, STOP only on the second tap, then "resume recording" into the same
+ * file for [RESUME_WINDOW_MS]. The journal stays open during that time (crash safe,
+ * [RecordingStore.recoverAll] recovers it). The end of the ride closes at once. The time comes from [clock].
  */
 class RecordingSession(
     private val dir: File,
@@ -38,19 +39,26 @@ class RecordingSession(
     private var armedAt = 0L
     private var stoppedAt = 0L
 
+    /** The last start failed because nothing could be written (e.g. storage full). */
+    var startFailed = false
+        private set
+
     val savedSamples: Long @Synchronized get() = recorder?.savedSamples ?: 0
     val paused: Boolean @Synchronized get() = recorder?.paused ?: false
 
     private fun begin() {
         dir.mkdirs()
-        startEpochMs = clock()
-        val base = NAME.format(Instant.ofEpochMilli(startEpochMs))
+        val startedAt = clock()
+        val base = NAME.format(Instant.ofEpochMilli(startedAt))
         var n = 1
         var name = base
         while (File(dir, "$name.journal").exists()) name = "$base-${++n}"
+        val writer = try { JournalWriter.create(File(dir, "$name.journal"), sampleRateHz, startedAt) }
+            catch (e: IOException) { startFailed = true; return }
+        startFailed = false
+        startEpochMs = startedAt
         id = name
-        recorder = Recorder(JournalWriter.create(File(dir, "$name.journal"), sampleRateHz, startEpochMs),
-            sampleRateHz, stopOnManualPause = stopOnManualPause)
+        recorder = Recorder(writer, sampleRateHz, stopOnManualPause = stopOnManualPause)
         state = SessionState.RECORDING
     }
 
@@ -83,7 +91,7 @@ class RecordingSession(
         }
     }
 
-    /** „Weiter aufzeichnen“; nur innerhalb von [RESUME_WINDOW_MS] nach STOPP. */
+    /** "Resume recording"; only within [RESUME_WINDOW_MS] after STOP. */
     @Synchronized fun resume(): Boolean {
         tick()
         if (state != SessionState.STOPPED_RESUMABLE) return false
@@ -100,7 +108,7 @@ class RecordingSession(
     @Synchronized fun armedRemainingMs(): Long =
         if (state == SessionState.STOP_ARMED) maxOf(0, ARM_WINDOW_MS - (clock() - armedAt)) else 0
 
-    /** Läuft die Fristen ab; die Erweiterung ruft das regelmäßig auf. */
+    /** Expires the time limits; the extension calls this regularly. */
     @Synchronized fun tick() {
         val t = clock()
         if (state == SessionState.STOP_ARMED && t - armedAt > ARM_WINDOW_MS) state = SessionState.RECORDING

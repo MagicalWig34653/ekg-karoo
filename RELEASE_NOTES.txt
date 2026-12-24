@@ -1,0 +1,4 @@
+Neues Aussehen „Schreibstreifen“: Papier, Tinte und Marker wie auf einem EKG-Schreiber.
+Aufzeichnungen lassen sich am Karoo durchblättern: Streifen ziehen, Übersicht, Marker anspringen.
+Das Feld wird nur noch neu gezeichnet, wenn sich etwas ändert. Die laufende Kurve im großen Feld ist einschaltbar.
+Polar H10: Verbinden, Neuverbinden und Lücken-Erkennung nach der Polar-Doku überarbeitet.

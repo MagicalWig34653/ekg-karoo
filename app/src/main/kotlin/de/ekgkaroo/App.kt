@@ -4,21 +4,28 @@ import android.app.Application
 import android.content.BroadcastReceiver
 import android.content.Context
 import android.content.Intent
+import android.content.IntentFilter
 import android.os.Handler
 import android.os.HandlerThread
 import android.os.PowerManager
+import android.os.RemoteException
 import android.os.StatFs
+import android.os.SystemClock
+import android.util.Log
 import ekg.core.EcgSimulator
 import ekg.core.EkgEngine
+import ekg.core.H10Strap
 import ekg.core.MarkerSource
 import ekg.core.MitBihSource
+import ekg.core.Ride
 import ekg.core.Settings
 import ekg.core.SimulatedStrap
 import ekg.core.StartMode
 import ekg.core.StrapAdapter
 import java.io.File
+import java.util.concurrent.CopyOnWriteArraySet
 
-/** Einstellungen und gewählter Gurt. Ohne gewählten H10 kommen Beispieldaten, überall so beschriftet. */
+/** Settings and the chosen strap. Without an H10 there is sample data, labelled as such everywhere. */
 class Prefs(context: Context) {
     private val p = context.getSharedPreferences("ekg", Context.MODE_PRIVATE)
     var noticeAccepted: Boolean
@@ -30,17 +37,30 @@ class Prefs(context: Context) {
     var stopOnManualPause: Boolean
         get() = p.getBoolean("pause", false)
         set(v) { p.edit().putBoolean("pause", v).apply() }
-    /** Bluetooth-Adresse des H10; null = Beispieldaten vom Generator, [MITBIH] = Beispieldaten aus MIT-BIH. */
-    /** Adresse der manifest.json für die eigene Update-Prüfung; leer = nie ins Netz. */
-    var manifestUrl: String
-        get() = p.getString("manifest", null) ?: BuildConfig.MANIFEST_URL
-        set(v) { p.edit().putString("manifest", v).apply() }
+    /** The live curve in the big field costs battery, so it is off until somebody wants it. */
+    var curveInField: Boolean
+        get() = p.getBoolean("curve", false)
+        set(v) { p.edit().putBoolean("curve", v).apply() }
+    var searchUpdates: Boolean
+        get() = p.getBoolean("updates", true)
+        set(v) { p.edit().putBoolean("updates", v).apply() }
+    /** The last manifest.json and when the app last asked for it. */
+    var manifest: String?
+        get() = p.getString("manifestText", null)
+        set(v) { p.edit().putString("manifestText", v).apply() }
+    var manifestAt: Long
+        get() = p.getLong("manifestAt", 0)
+        set(v) { p.edit().putLong("manifestAt", v).apply() }
+    /** Bluetooth address of the H10; null = generated sample data, [MITBIH] = sample data from MIT-BIH. */
     var strapAddress: String?
         get() = p.getString("strap", null)
         set(v) { p.edit().putString("strap", v).apply() }
 }
 
 const val MITBIH = "mitbih"
+
+/** Without anybody looking, the strap is let go after this time (not at once: riders flip through their pages). */
+private const val LINGER_MS = 60_000L
 
 class App : Application() {
     lateinit var prefs: Prefs
@@ -51,69 +71,140 @@ class App : Application() {
     val demo: Boolean get() = prefs.strapAddress.let { it == null || it == MITBIH }
     val strapName: String get() = when (prefs.strapAddress) { null -> "Beispieldaten"; MITBIH -> "Beispieldaten MIT-BIH"; else -> "Polar H10" }
 
-    /** Nur für Tests im Emulator: anderes Beispielsignal (z. B. schlechter Kontakt). */
+    /** Tests only: another sample signal (e.g. bad contact). */
     @Volatile var demoNoiseUv = 15.0
-    /** Nur für Tests: Export künstlich verzögern, um „Export läuft“ zu sehen. */
-    @Volatile var exportDelayMs = 0L
-    /** Nur für Tests: Der Emulator lässt Bluetooth nicht zuverlässig abschalten. */
+    /** Tests only: slows reading and exporting down, to see the pages that wait for it. */
+    @Volatile var delayMs = 0L
+    /** Tests only: taking a permission away would end the app. */
+    @Volatile var testDenied = false
+    /** Tests only: the emulator cannot switch Bluetooth off reliably. */
     @Volatile var testBluetoothOff = false
-    /** Nur für Tests: Gurte, die die Suche im Emulator „findet“ (Adresse zu Name). */
+    /** Tests only: straps the search "finds" in the emulator (address to name). */
     @Volatile var testStraps: Map<String, String> = emptyMap()
+    /** The H10 at an address; tests put a replayed one here, everything behind the radio stays the same. */
+    @Volatile var h10At: (String) -> H10Strap = { H10Adapter(this, it, ticks, ::now).strap }
 
     val updates by lazy { Updates(this) }
-    private var h10: H10Adapter? = null
-    private var wake: PowerManager.WakeLock? = null
+    /** The one clockwork: engine, Bluetooth and field updates all run here. */
+    val ticks = Handler(HandlerThread("ekg-tick").apply { start() }.looper)
+    private val viewers = CopyOnWriteArraySet<() -> Unit>()
+    private val power by lazy { getSystemService(PowerManager::class.java) }
+    private val lock by lazy { power.newWakeLock(PowerManager.PARTIAL_WAKE_LOCK, "ekg:recording").apply { setReferenceCounted(false) } }
+    private var h10: Pair<String, H10Strap>? = null
+    private var awake = false
+    private var neededAt = 0L
+    /** Called after every tick while recording (the extension shows its alert). */
+    @Volatile var onTick: (() -> Unit)? = null
+
+    /**
+     * The clock of all recordings: wall time that does not jump while recording. The Karoo sets its clock from GPS during
+     * the ride, and a jump would look like a gap.
+     */
+    @Volatile private var bootEpochMs = 0L
+    fun now(): Long = bootEpochMs + SystemClock.elapsedRealtime()
+    private fun syncClock() {
+        val before = bootEpochMs
+        bootEpochMs = System.currentTimeMillis() - SystemClock.elapsedRealtime()
+        h10?.second?.clockMoved(bootEpochMs - before)
+    }
 
     override fun onCreate() {
         super.onCreate()
+        syncClock()
         prefs = Prefs(this)
         engine = EkgEngine(
-            recordings, System::currentTimeMillis,
+            recordings, ::now,
             { Settings(prefs.startMode, prefs.stopOnManualPause) },
             ::adapter,
             { StatFs(filesDir.path).availableBytes },
             { strapName },
         )
         updates.check()
-        val lock = getSystemService(PowerManager::class.java).newWakeLock(PowerManager.PARTIAL_WAKE_LOCK, "ekg:aufzeichnung")
-        lock.setReferenceCounted(false)
-        wake = lock
-        val handler = Handler(HandlerThread("ekg-tick").apply { start() }.looper)
-        handler.post(object : Runnable {
-            override fun run() {
-                engine.tick()
-                // wach halten nur während der Aufzeichnung (Strom)
-                if (engine.activeId != null) { if (!lock.isHeld) lock.acquire(12 * 3_600_000L) } else if (lock.isHeld) lock.release()
-                handler.postDelayed(this, 500)
+        registerReceiver(object : BroadcastReceiver() {
+            override fun onReceive(context: Context, intent: Intent) { if (viewers.isNotEmpty()) wake() }
+        }, IntentFilter(Intent.ACTION_SCREEN_ON))
+    }
+
+    // --- When there is something to do ---
+
+    val screenOn: Boolean get() = power.isInteractive
+
+    /** [update] runs after every tick while the screen is on. A viewer keeps the strap connected, also without a recording. */
+    fun addViewer(update: () -> Unit) { viewers += update; wake() }
+    fun removeViewer(update: () -> Unit) { viewers -= update }
+    fun removeViewers() = viewers.clear()
+
+    /** Ticks only run while recording or while somebody looks; everything else would only cost battery. */
+    fun wake() {
+        ticks.post {
+            neededAt = SystemClock.elapsedRealtime()
+            if (awake) { ticks.removeCallbacks(tick); tick.run(); return@post }
+            awake = true
+            // also starts a fresh connection, the last one was let go
+            if (engine.activeId == null) { syncClock(); engine.applySettings() }
+            tick.run()
+        }
+    }
+
+    private val tick = object : Runnable {
+        override fun run() {
+            engine.tick()
+            val recording = engine.activeId != null || engine.waiting
+            // keep the processor awake only while recording
+            if (recording) { if (!lock.isHeld) lock.acquire(12 * 3_600_000L) } else if (lock.isHeld) lock.release()
+            val watched = viewers.isNotEmpty() && screenOn
+            if (watched) for (v in viewers) try { v() } catch (e: RemoteException) {
+                Log.w("EKG", "The page with the field is gone", e)
+                viewers -= v
             }
-        })
+            if (recording) onTick?.invoke()
+            val now = SystemClock.elapsedRealtime()
+            if (recording || watched) neededAt = now
+            if (now - neededAt < LINGER_MS) ticks.postDelayed(this, 1000) else sleep()
+        }
+    }
+
+    private fun sleep() {
+        Log.i("EKG", "Nobody is looking and nothing is recorded: strap released")
+        awake = false
+        h10?.second?.close()
+    }
+
+    /** A running clockwork, for tests. */
+    val ticking: Boolean get() = awake
+
+    fun rideState(ride: Ride) {
+        if (engine.activeId == null) syncClock() // the recording that may begin now gets the right time
+        engine.rideState(ride)
+        if (engine.activeId != null || engine.waiting) wake()
     }
 
     private fun adapter(): StrapAdapter {
         val address = prefs.strapAddress
-        if (demo) {
-            h10?.close(); h10 = null
-            val source = if (address == MITBIH) MitBihSource() else EcgSimulator(System.currentTimeMillis(), bpm = 72, noiseUv = demoNoiseUv)
-            return SimulatedStrap(source, emptyList())
-        }
         val old = h10
-        if (old != null && old.address == address) return old
-        old?.close()
-        return H10Adapter(this, address!!).also { h10 = it }
+        if (address != null && old?.first == address) return old.second
+        old?.second?.close()
+        h10 = null
+        return when (address) {
+            null -> SimulatedStrap(EcgSimulator(now(), bpm = 72, noiseUv = demoNoiseUv), emptyList())
+            MITBIH -> SimulatedStrap(MitBihSource(), emptyList())
+            else -> h10At(address).also { h10 = address to it }
+        }
     }
 
     fun act(action: String) {
         when (action) {
-            "start" -> engine.startManual()
+            "start" -> { if (engine.activeId == null) syncClock(); engine.startManual() }
             "stop" -> engine.stopTap()
             "resume" -> engine.resumeRecording()
             "marker" -> engine.marker(MarkerSource.FIELD_TAP)
             "storage_ok" -> engine.dismissStorage()
         }
+        wake() // the field answers at once
     }
 }
 
-/** Tasten im Datenfeld. */
+/** Buttons in the data field. */
 class ActionReceiver : BroadcastReceiver() {
     override fun onReceive(context: Context, intent: Intent) {
         (context.applicationContext as App).act(intent.action ?: return)

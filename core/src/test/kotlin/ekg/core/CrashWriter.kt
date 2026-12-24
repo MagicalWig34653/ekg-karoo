@@ -2,7 +2,7 @@ package ekg.core
 
 import java.io.File
 
-/** Hilfsprogramm für CrashTest: schreibt endlos, bis der Elternprozess es hart beendet. */
+/** Helper program for CrashTest: writes forever until the parent process kills it. */
 fun main(args: Array<String>) {
     val (path, readyPath, seed) = args
     val rec = Recorder(JournalWriter.create(File(path), 130, 0))
@@ -10,7 +10,7 @@ fun main(args: Array<String>) {
     var idx = 0L
     var blocks = 0
     while (true) {
-        val chunk = sim.next(130) // eine Sekunde, wie ein Gurt-Paket
+        val chunk = sim.next(130) // one second, like a strap packet
         rec.feed(idx, chunk)
         idx += chunk.size
         if (idx % 650 == 0L) blocks++

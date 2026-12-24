@@ -1,6 +1,8 @@
 package ekg.core
 
 import java.io.File
+import java.io.IOException
+import java.util.concurrent.ConcurrentHashMap
 
 enum class RecordingState { COMPLETE, RECOVERED, OPEN, DAMAGED, UNREADABLE }
 
@@ -13,20 +15,29 @@ data class RecordingSummary(
     val state: RecordingState,
     val exported: Boolean,
     val sizeBytes: Long,
-    /** Womit aufgezeichnet wurde, damit Beispieldaten nie wie echte aussehen; null = unbekannt. */
+    /** What it was recorded with, so sample data never looks like real data; null = unknown. */
     val strap: String? = null,
+    /** Six seconds for the list: around the first marker, otherwise from the middle. */
+    val preview: Strip? = null,
 )
 
-class RecordingDetail(val summary: RecordingSummary, val gaps: List<GapInfo>, val markers: List<Marker>)
+class RecordingDetail(val summary: RecordingSummary, val contents: JournalContents?) {
+    val gaps: List<GapInfo> get() = contents?.gaps ?: emptyList()
+    val markers: List<Marker> get() = contents?.markers ?: emptyList()
+}
 
-/** Angaben für die Rückfrage vor dem Löschen: Datum, Dauer, „exportiert ja/nein“. */
+/** For the question before deleting: date, duration, exported or not. */
 data class DeletePrompt(val id: String, val startEpochMs: Long, val durationSec: Double, val exported: Boolean)
 
 /**
- * Liste und Verwaltung der Aufzeichnungen (`<id>.journal` in einem Ordner).
- * Gelöscht wird nur auf ausdrücklichen Aufruf von [delete] mit `confirmed = true`; es gibt kein Aufräumen von selbst.
+ * List and care of the recordings (`<id>.journal` in one directory).
+ * Only an explicit [delete] with `confirmed = true` deletes anything; nothing is ever tidied up by itself.
  */
 class RecordingStore(private val dir: File) {
+    /** Reading a long ride takes a moment, so a file that has not changed is read once. */
+    private class Known(val length: Long, val modified: Long, val summary: RecordingSummary)
+    private val known = ConcurrentHashMap<String, Known>()
+
     private fun file(id: String): File {
         if (!id.matches(Regex("[A-Za-z0-9._-]+")) || id.startsWith(".")) throw NoSuchElementException(id)
         val f = File(dir, "$id.journal")
@@ -34,60 +45,80 @@ class RecordingStore(private val dir: File) {
         return f
     }
 
-    private fun summarize(f: File): Pair<RecordingSummary, JournalContents?> {
+    private fun summary(f: File): RecordingSummary {
+        val k = known[f.name]
+        if (k == null || k.length != f.length() || k.modified != f.lastModified()) return read(f).first
+        return withNotes(k.summary, f)
+    }
+
+    /** Both come from small files next to the journal and can change without it. */
+    private fun withNotes(s: RecordingSummary, f: File) = s.copy(
+        exported = Exporter.wasExported(f),
+        strap = File(f.path + ".strap").takeIf { it.isFile }?.readText()?.ifBlank { null },
+    )
+
+    private fun read(f: File): Pair<RecordingSummary, JournalContents?> {
         val id = f.name.removeSuffix(".journal")
-        val exported = Exporter.wasExported(f)
-        val strap = File(f.path + ".strap").takeIf { it.isFile }?.readText()?.ifBlank { null }
-        return try {
+        val length = f.length()
+        val modified = f.lastModified()
+        val (s, c) = try {
             val c = JournalReader.read(f)
             val rate = c.sampleRateHz
-            val end = c.samples.maxOfOrNull { it.firstIndex + it.values.size } ?: 0L
             val state = when {
                 c.status == JournalStatus.OPEN -> RecordingState.OPEN
                 c.status == JournalStatus.DAMAGED -> RecordingState.DAMAGED
                 c.closeReason == CloseReason.RECOVERED -> RecordingState.RECOVERED
                 else -> RecordingState.COMPLETE
             }
-            RecordingSummary(id, c.startEpochMs, end.toDouble() / rate, c.gapSamples.toDouble() / rate,
-                c.markers.size, state, exported, f.length(), strap) to c
+            RecordingSummary(id, c.startEpochMs, c.sampleCount.toDouble() / rate, c.gapSamples.toDouble() / rate,
+                c.markers.size, state, false, length, preview = preview(c)) to c
         } catch (e: JournalException) {
-            RecordingSummary(id, f.lastModified(), 0.0, 0.0, 0, RecordingState.UNREADABLE, exported, f.length(), strap) to null
+            RecordingSummary(id, modified, 0.0, 0.0, 0, RecordingState.UNREADABLE, false, length) to null
         }
+        known[f.name] = Known(length, modified, s)
+        return withNotes(s, f) to c
+    }
+
+    private fun preview(c: JournalContents): Strip {
+        val count = c.sampleRateHz * 6
+        val marker = c.markers.firstOrNull()?.sampleIndex?.toInt()
+        val from = if (marker != null) marker - count / 3 else (c.sampleCount - count) / 2
+        return c.strip(from.coerceIn(0, maxOf(0, c.sampleCount - count)), count)
     }
 
     private fun files(): List<File> = dir.listFiles { x -> x.isFile && x.name.endsWith(".journal") }?.toList() ?: emptyList()
 
-    /** Neueste zuerst. */
-    fun list(): List<RecordingSummary> = files().map { summarize(it).first }.sortedByDescending { it.startEpochMs }
+    /** Newest first. */
+    fun list(): List<RecordingSummary> = files().map(::summary).sortedByDescending { it.startEpochMs }
 
-    fun detail(id: String): RecordingDetail {
-        val (s, c) = summarize(file(id))
-        return RecordingDetail(s, c?.gaps ?: emptyList(), c?.markers ?: emptyList())
-    }
+    fun detail(id: String): RecordingDetail = read(file(id)).let { (s, c) -> RecordingDetail(s, c) }
 
-    /** Rettet offene oder beschädigte Dateien beim Start; die gerade laufende Aufzeichnung gehört in [exclude]. */
+    /** Rescues open or damaged files at the start; the running recording belongs into [exclude]. */
     fun recoverAll(exclude: Set<String> = emptySet()): List<String> {
         val done = ArrayList<String>()
         for (f in files().sortedBy { it.name }) {
             val id = f.name.removeSuffix(".journal")
             if (id in exclude) continue
-            val s = summarize(f).first
+            val s = summary(f)
             if (s.state != RecordingState.OPEN && s.state != RecordingState.DAMAGED) continue
-            if (Journal.recover(f).changed) done += id
+            // without room for the end it stays open until the next time
+            try { if (Journal.recover(f).changed) done += id } catch (e: IOException) { continue }
+            known.remove(f.name)
         }
         return done
     }
 
     fun deletePrompt(id: String): DeletePrompt {
-        val s = summarize(file(id)).first
+        val s = summary(file(id))
         return DeletePrompt(id, s.startEpochMs, s.durationSec, s.exported)
     }
 
     fun delete(id: String, confirmed: Boolean) {
-        check(confirmed) { "Löschen braucht die Bestätigung" }
+        check(confirmed) { "Deleting needs the confirmation" }
         val f = file(id)
         File(f.path + ".exported").delete()
         File(f.path + ".strap").delete()
-        check(f.delete()) { "Löschen gescheitert" }
+        check(f.delete()) { "Deleting failed" }
+        known.remove(f.name)
     }
 }

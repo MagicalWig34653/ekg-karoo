@@ -1,0 +1,2 @@
+<!-- The paper: one small tile, repeated. Nothing is drawn for it. -->
+<bitmap xmlns:android="http://schemas.android.com/apk/res/android" android:src="@drawable/grid_px" android:tileMode="repeat" android:gravity="top|start" />

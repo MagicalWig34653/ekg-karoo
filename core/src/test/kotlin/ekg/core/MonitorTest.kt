@@ -10,7 +10,7 @@ class ContactMonitorTest {
         repeat(seconds) { s -> m.feed(gen(s)); now += 1000 }
     }
 
-    @Test fun `erste zehn Sekunden Kontakt wird geprueft`() {
+    @Test fun `contact is checked for the first ten seconds`() {
         val m = mon(); val sim = EcgSimulator(seed = 1)
         run(m, 9) { sim.next(130) }
         assertEquals(ContactState.CHECKING, m.state())
@@ -18,25 +18,25 @@ class ContactMonitorTest {
         assertEquals(ContactState.GOOD, m.state())
     }
 
-    @Test fun `Rauschen ergibt schlechten Kontakt`() {
+    @Test fun `noise gives poor contact`() {
         val m = mon(); val sim = EcgSimulator(seed = 2, noiseUv = 500.0)
         run(m, 20) { sim.next(130) }
         assertEquals(ContactState.POOR, m.state())
     }
 
-    @Test fun `flache Linie ergibt schlechten Kontakt`() {
+    @Test fun `a flat line gives poor contact`() {
         val m = mon()
         run(m, 20) { ShortArray(130) }
         assertEquals(ContactState.POOR, m.state())
     }
 
-    @Test fun `langsamer Puls ist kein schlechter Kontakt`() {
+    @Test fun `a slow pulse is not poor contact`() {
         val m = mon(); val sim = EcgSimulator(seed = 3, bpm = 40)
         run(m, 40) { sim.next(130) }
         assertEquals(ContactState.GOOD, m.state())
     }
 
-    @Test fun `Kontakt wird wieder gut`() {
+    @Test fun `contact becomes good again`() {
         val m = mon(); val good = EcgSimulator(seed = 4); val bad = EcgSimulator(seed = 5, noiseUv = 500.0)
         run(m, 15) { good.next(130) }
         run(m, 8) { bad.next(130) }
@@ -45,10 +45,10 @@ class ContactMonitorTest {
         assertEquals(ContactState.GOOD, m.state())
     }
 
-    @Test fun `ohne Daten ist kein Signal`() {
+    @Test fun `without data there is no signal`() {
         val m = mon(); val sim = EcgSimulator(seed = 6)
         now += 5000
-        assertEquals(ContactState.CHECKING, m.state())   // noch in den ersten 10 s
+        assertEquals(ContactState.CHECKING, m.state())   // still within the first 10 s
         now += 6000
         assertEquals(ContactState.NONE, m.state())
         run(m, 14) { sim.next(130) }
@@ -57,7 +57,7 @@ class ContactMonitorTest {
         assertEquals(ContactState.NONE, m.state())
     }
 
-    @Test fun `Meldung kommt einmal und steht 8 Sekunden`() {
+    @Test fun `the notice appears once and stays 8 seconds`() {
         val m = mon(); val good = EcgSimulator(seed = 7); val bad = EcgSimulator(seed = 8, noiseUv = 500.0)
         run(m, 15) { good.next(130) }
         assertFalse(m.noticeVisible())
@@ -67,7 +67,7 @@ class ContactMonitorTest {
         assertTrue(shownAt >= 0)
         now = shownAt + 7_999; assertTrue(m.noticeVisible())
         now += 2; assertFalse(m.noticeVisible())
-        // zweiter Einbruch: keine zweite Meldung
+        // second drop: no second notice
         run(m, 8) { good.next(130) }
         run(m, 7) { bad.next(130) }
         assertEquals(ContactState.POOR, m.state())
@@ -77,7 +77,7 @@ class ContactMonitorTest {
 }
 
 class StorageMonitorTest {
-    @Test fun `unter 500 MB frei gibt es eine Warnung`() {
+    @Test fun `below 500 MB free there is a warning`() {
         var free = 2_000_000_000L
         val m = StorageMonitor({ free })
         assertFalse(m.status().low)
@@ -89,14 +89,14 @@ class StorageMonitorTest {
         assertFalse(m.status().low)
     }
 
-    @Test fun `Restzeit aus Platz und Datenrate`() {
+    @Test fun `time left from space and data rate`() {
         val m = StorageMonitor({ 940_000_000L })
-        // ca. 0,94 MB je Stunde bei 130 Hz
+        // about 0.94 MB per hour at 130 Hz
         assertEquals(1000.0, m.status().hoursLeft, 80.0)
     }
 
-    @Test fun `Lesefehler des Speichers meldet unbekannt statt abzustuerzen`() {
-        val m = StorageMonitor({ throw java.io.IOException("weg") })
+    @Test fun `a storage read error reports unknown instead of crashing`() {
+        val m = StorageMonitor({ throw java.io.IOException("gone") })
         assertNull(m.status().freeBytesOrNull)
         assertFalse(m.status().low)
     }
@@ -109,17 +109,26 @@ class RecorderResilienceTest {
         val markers = ArrayList<Long>()
         var closed = false
         override fun appendSamples(firstIndex: Long, values: ShortArray) {
-            if (calls++ < failFirst) throw java.io.IOException("voll")
+            if (calls++ < failFirst) throw java.io.IOException("full")
             blocks += firstIndex to values.size
         }
         override fun appendMarker(sampleIndex: Long, source: MarkerSource) {
-            if (calls++ < failFirst) throw java.io.IOException("voll")
+            if (calls++ < failFirst) throw java.io.IOException("full")
             markers += sampleIndex
         }
         override fun close(reason: CloseReason) { closed = true }
     }
 
-    @Test fun `Schreibfehler verliert nichts und wird nachgeholt`() {
+    @Test fun `unsaved values leave no clean end behind`() {
+        val sink = Flaky(failFirst = 100)
+        val rec = Recorder(sink)
+        rec.feed(0, ShortArray(100))
+        rec.stop(CloseReason.NORMAL)
+        assertTrue(rec.writeError)
+        assertFalse(sink.closed, "a closed file would claim to be complete")
+    }
+
+    @Test fun `a write error loses nothing and is made up later`() {
         val sink = Flaky(failFirst = 2)
         val rec = Recorder(sink)
         rec.feed(0, ShortArray(650))
@@ -133,7 +142,7 @@ class RecorderResilienceTest {
         assertEquals(1300 + 10, sink.blocks.sumOf { it.second })
     }
 
-    @Test fun `Marker bei Schreibfehler meldet false`() {
+    @Test fun `a marker during a write error returns false`() {
         val sink = Flaky(failFirst = 1)
         val rec = Recorder(sink)
         rec.feed(0, ShortArray(5))
@@ -141,7 +150,7 @@ class RecorderResilienceTest {
         assertTrue(rec.marker(MarkerSource.LAP_BUTTON))
     }
 
-    @Test fun `Zaehler fuer das Feld`() {
+    @Test fun `counters for the field`() {
         val sink = Flaky(0)
         val rec = Recorder(sink)
         rec.feed(0, ShortArray(100)); rec.feed(150, ShortArray(50)); rec.marker(MarkerSource.FIELD_TAP)

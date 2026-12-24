@@ -23,12 +23,12 @@ fun MarkerSource.label() = when (this) {
 }
 
 /**
- * Erzeugt aus einem abgeschlossenen Journal: `<name>.edf` (EDF+C), `<name>.csv`, `<name>.ereignisse.csv`
- * und `<name>.sha256` (Format wie `sha256sum`). Alles oder nichts: erst Dateien mit Endung .tmp, dann Umbenennen.
+ * Creates from a closed journal: `<name>.edf` (EDF+C), `<name>.csv`, `<name>.ereignisse.csv`
+ * and `<name>.sha256` (format as `sha256sum`). All or nothing: first files ending in .tmp, then renaming.
  *
- * EDF+: Eine Datei kennt keine echten Lücken (EDF+C). Fehlende Werte stehen als Digitalwert −32768 und sind
- * zusätzlich als Anmerkung „Luecke“ mit Beginn und Dauer eingetragen; ein echter Messwert −32768 wird zu −32767.
- * Die CSV enthält dagegen nur echte Werte (Lücke = Indexsprung). Zeiten in UTC.
+ * EDF+: a file has no real gaps (EDF+C). Missing values are stored as digital value −32768 and are also
+ * entered as annotation "Luecke" with onset and duration; a real measured value of −32768 becomes −32767.
+ * The CSV in contrast holds only real values (gap = jump in the index). Times in UTC.
  */
 object Exporter {
     private val MONTHS = listOf("JAN", "FEB", "MAR", "APR", "MAY", "JUN", "JUL", "AUG", "SEP", "OCT", "NOV", "DEC")
@@ -37,15 +37,15 @@ object Exporter {
     fun wasExported(journal: File) = File(journal.path + ".exported").exists()
 
     fun export(journal: File, outDir: File, baseName: String): ExportResult {
-        val c = try { JournalReader.read(journal) } catch (e: JournalException) { throw ExportException("Datei nicht lesbar: ${e.message}", e) }
-        if (c.status != JournalStatus.COMPLETE) throw ExportException("Aufzeichnung nicht abgeschlossen (${c.status}); erst retten")
+        val c = try { JournalReader.read(journal) } catch (e: JournalException) { throw ExportException("File not readable: ${e.message}", e) }
+        if (c.status != JournalStatus.COMPLETE) throw ExportException("Recording not closed (${c.status}); recover it first")
         val rate = c.sampleRateHz
         val total = c.samples.maxOfOrNull { it.firstIndex + it.values.size } ?: 0L
-        if (total == 0L) throw ExportException("Aufzeichnung ist leer")
+        if (total == 0L) throw ExportException("Recording is empty")
         val records = ((total + rate - 1) / rate).toInt()
         val padded = records.toLong() * rate
 
-        // Lücken (Indexbereiche) inkl. Anfang und Auffüllung am Ende
+        // gaps (index ranges) including the start and the padding at the end
         val first = c.samples.minOf { it.firstIndex }
         val gaps = ArrayList<GapInfo>()
         if (first > 0) gaps += GapInfo(0, first)
@@ -76,15 +76,26 @@ object Exporter {
         } catch (e: IOException) {
             moved.forEach { it.delete() }
             tmps.forEach { it.delete() }
-            throw ExportException("Export gescheitert: ${e.message}", e)
+            throw ExportException("Export failed: ${e.message}", e)
         }
         return ExportResult(finals[0], finals[1], finals[2], finals[3])
     }
 
-    private fun sha256(f: File): String =
-        MessageDigest.getInstance("SHA-256").digest(f.readBytes()).joinToString("") { "%02x".format(it) }
+    /** In pieces: the CSV of a day's ride does not fit into the memory of the Karoo. */
+    private fun sha256(f: File): String {
+        val md = MessageDigest.getInstance("SHA-256")
+        f.inputStream().use { input ->
+            val buf = ByteArray(1 shl 16)
+            while (true) { val n = input.read(buf); if (n < 0) break; md.update(buf, 0, n) }
+        }
+        return md.digest().joinToString("") { "%02x".format(it) }
+    }
 
-    private fun t6(index: Long, rate: Int) = String.format(Locale.ROOT, "%.6f", index.toDouble() / rate)
+    /** `index / rate` in seconds with six decimals. By hand: a long ride has millions of lines and String.format is slow. */
+    internal fun t6(index: Long, rate: Int): String {
+        val micros = (index * 1_000_000 + rate / 2) / rate
+        return "${micros / 1_000_000}.${(micros % 1_000_000).toString().padStart(6, '0')}"
+    }
 
     private fun csv(w: BufferedWriter, c: JournalContents, rate: Int) {
         w.write("index,t_s,uv\n")
@@ -104,7 +115,7 @@ object Exporter {
     }
 
     private fun pad(s: String, n: Int): ByteArray {
-        require(s.length <= n) { "Feld zu lang: $s" }
+        require(s.length <= n) { "Field too long: $s" }
         return (s + " ".repeat(n - s.length)).toByteArray(Charsets.US_ASCII)
     }
 
@@ -120,9 +131,9 @@ object Exporter {
 
     private fun edf(c: JournalContents, rate: Int, records: Int, digital: ShortArray, gaps: List<GapInfo>): ByteArray {
         val start = Instant.ofEpochMilli(c.startEpochMs).atOffset(ZoneOffset.UTC)
-        // Anmerkungen je Datensatz
+        // annotations per data record
         val perRecord = Array(records) { ArrayList<ByteArray>() }
-        for (r in 0 until records) perRecord[r] += "+$r\u0014\u0014\u0000".toByteArray(Charsets.UTF_8) // Zeitmarke des Datensatzes
+        for (r in 0 until records) perRecord[r] += "+$r\u0014\u0014\u0000".toByteArray(Charsets.UTF_8) // timestamp of the data record
         fun recOf(idx: Long) = minOf(records - 1, (idx / rate).toInt())
         c.markers.forEach { perRecord[recOf(it.sampleIndex)] += tal(it.sampleIndex.toDouble() / rate, null, "Marker (${it.source.label()})") }
         gaps.forEach { perRecord[recOf(it.afterIndex)] += tal(it.afterIndex.toDouble() / rate, (it.nextIndex - it.afterIndex).toDouble() / rate, "Luecke") }
@@ -142,7 +153,7 @@ object Exporter {
         put(records.toString(), 8)
         put("1", 8)
         put(ns.toString(), 4)
-        // je Feld alle Signale hintereinander
+        // for each field all signals in a row
         put("ECG", 16); put("EDF Annotations", 16)
         put("Brustgurt", 80); put("", 80)
         put("uV", 8); put("", 8)

@@ -4,9 +4,9 @@ import java.io.File
 import java.util.concurrent.TimeUnit
 import kotlin.test.*
 
-/** Echter Absturz: Kind-Prozess schreibt, wird hart beendet, danach Rettung. */
+/** Real crash: a child process writes, gets killed, then recovery. */
 class CrashTest {
-    @Test fun `Prozess hart beendet mitten in der Aufzeichnung ergibt heile Datei`() {
+    @Test fun `a process killed in the middle of a recording leaves an intact file`() {
         val dir = File.createTempFile("ekgcrash", "").also { it.delete(); it.mkdirs() }
         val f = File(dir, "aufz.journal")
         val ready = File(dir, "bereit")
@@ -16,27 +16,27 @@ class CrashTest {
             .redirectErrorStream(true).redirectOutput(File(dir, "log.txt")).start()
         try {
             val deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(30)
-            // warten bis mindestens 6 Blocks auf der Platte sind
+            // wait until at least 6 blocks are on disk
             while (!ready.exists() && System.nanoTime() < deadline) Thread.sleep(20)
-            assertTrue(ready.exists(), "Kind kam nicht in Gang: " + File(dir, "log.txt").readText())
-            Thread.sleep(37) // mitten in einen Schreibvorgang treffen
+            assertTrue(ready.exists(), "child did not get going: " + File(dir, "log.txt").readText())
+            Thread.sleep(37) // hit in the middle of a write
         } finally {
             p.destroyForcibly()
             p.waitFor(10, TimeUnit.SECONDS)
         }
         val before = JournalReader.read(f)
-        assertEquals(JournalStatus.OPEN, before.status, "kein sauberes Ende erwartet")
+        assertEquals(JournalStatus.OPEN, before.status, "no clean end expected")
         val rec = Journal.recover(f)
         val c = JournalReader.read(f)
         assertEquals(JournalStatus.COMPLETE, c.status)
         assertEquals(CloseReason.RECOVERED, c.closeReason)
-        assertTrue(rec.samplesKept >= 6 * 650, "behalten: ${rec.samplesKept}")
-        // Inhalt = exakt der Anfang der deterministischen Folge, nichts erfunden, keine Luecke
+        assertTrue(rec.samplesKept >= 6 * 650, "kept: ${rec.samplesKept}")
+        // content = exactly the start of the deterministic sequence, nothing made up, no gap
         val expect = EcgSimulator(seed = 42).next(rec.samplesKept)
         val got = c.samples.flatMap { it.values.toList() }.toShortArray()
         assertContentEquals(expect, got)
         assertTrue(c.gaps.isEmpty())
-        // gerettete Datei laesst sich weiter anhaengen / erneut retten ohne Aenderung
+        // the recovered file can be appended to and recovered again without change
         assertFalse(Journal.recover(f).changed)
     }
 }

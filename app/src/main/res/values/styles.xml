@@ -2,11 +2,29 @@
     <style name="Theme.Ekg" parent="android:Theme.DeviceDefault.DayNight">
         <item name="android:windowActionBar">false</item>
         <item name="android:windowNoTitle">true</item>
-        <item name="android:windowBackground">@color/bg</item>
-        <item name="android:statusBarColor">@color/bg</item>
-        <item name="android:navigationBarColor">@color/bg</item>
+        <item name="android:windowBackground">@color/desk</item>
+        <item name="android:statusBarColor">@color/desk</item>
+        <item name="android:navigationBarColor">@color/desk</item>
         <item name="android:windowLightStatusBar">@bool/light_bars</item>
         <item name="android:windowLightNavigationBar">@bool/light_bars</item>
-        <item name="android:colorAccent">@color/primary</item>
+        <item name="android:colorAccent">@color/pen</item>
+        <!-- no moving pictures: they only cost battery -->
+        <item name="android:windowAnimationStyle">@null</item>
     </style>
+
+    <!-- The data field is drawn by the Karoo, which knows our colours and drawables but not our fonts. -->
+    <style name="Field"><item name="android:includeFontPadding">false</item><item name="android:maxLines">1</item></style>
+    <style name="Field.Headline"><item name="android:layout_width">wrap_content</item><item name="android:layout_height">wrap_content</item>
+        <item name="android:textSize">13sp</item><item name="android:textStyle">bold</item></style>
+    <style name="Field.Note"><item name="android:layout_width">wrap_content</item><item name="android:layout_height">wrap_content</item>
+        <item name="android:textSize">11sp</item><item name="android:textColor">@color/muted</item></style>
+    <style name="Field.Row"><item name="android:layout_width">match_parent</item><item name="android:layout_height">0dp</item>
+        <item name="android:layout_weight">1</item><item name="android:gravity">center_vertical</item></style>
+    <style name="Field.Label"><item name="android:layout_width">0dp</item><item name="android:layout_weight">1</item><item name="android:layout_height">wrap_content</item>
+        <item name="android:textSize">12sp</item><item name="android:textColor">@color/muted</item></style>
+    <style name="Field.Value"><item name="android:layout_width">wrap_content</item><item name="android:layout_height">wrap_content</item>
+        <item name="android:textSize">13sp</item><item name="android:textStyle">bold</item><item name="android:textColor">@color/ink</item></style>
+    <style name="Field.Key"><item name="android:layout_height">38dp</item><item name="android:gravity">center</item><item name="android:layout_width">0dp</item></style>
+    <style name="Field.KeyText"><item name="android:layout_width">wrap_content</item><item name="android:layout_height">wrap_content</item>
+        <item name="android:textSize">15sp</item><item name="android:textStyle">bold</item><item name="android:maxLines">1</item></style>
 </resources>

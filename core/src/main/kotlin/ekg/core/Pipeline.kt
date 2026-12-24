@@ -1,25 +1,24 @@
 package ekg.core
 
-class StrapDisconnected(msg: String = "Gurt getrennt") : Exception(msg)
+class StrapDisconnected(msg: String = "strap disconnected") : Exception(msg)
 
 class Packet(val firstIndex: Long, val values: ShortArray)
 
 /**
- * Austauschbare Gurt-Anbindung (Konzept §6): später der Polar-H10-Adapter, hier der Simulator.
- * Die Indizes zählen von [read]s `originMs` (Beginn der Aufzeichnung) in Abtastwerten. Was während einer
- * Trennung nicht ankommt, ist weg (der H10 speichert nichts selbst).
+ * Exchangeable strap: [H10Strap] or the simulator. Indices count samples from `originMs` of [read] (start of the recording).
+ * Whatever does not arrive while disconnected is gone (the H10 does not store anything itself).
  */
 interface StrapAdapter {
     fun connect(nowMs: Long): Boolean
-    /** Gurt-Akku in Prozent, null solange der Gurt keinen gemeldet hat. */
+    /** Strap battery in percent, null until the strap has reported one. */
     val batteryPercent: Int? get() = null
-    /** Neue Pakete seit dem letzten Aufruf; wirft [StrapDisconnected]. */
+    /** New packets since the last call; throws [StrapDisconnected]. */
     fun read(nowMs: Long, originMs: Long): List<Packet>
 }
 
-/** Simulator als Gurt; `outagesMs` sind Funkaussetzer in ms seit Beginn der Aufzeichnung. */
+/** The simulator as a strap; `outagesMs` are radio outages in ms since the start of the recording. */
 class SimulatedStrap(private val sim: SampleSource, private val outagesMs: List<LongRange>) : StrapAdapter {
-    override val batteryPercent = 87 // Beispielwert, überall als Beispiel beschriftet
+    override val batteryPercent = 87 // sample value, labelled as sample data everywhere
     private var origin = 0L
     private fun inOutage(rel: Long) = outagesMs.any { rel in it }
     private fun idx(relMs: Long) = relMs * sim.sampleRateHz / 1000
@@ -47,15 +46,15 @@ data class SessionStats(
 )
 
 /**
- * Holt Daten vom Gurt, füttert die Aufzeichnung und verbindet bei Abbruch selbst neu
- * (Wartezeit 1, 2, 4, 8, dann 15 s). Die Aufzeichnung läuft dabei weiter; die Lücke bleibt sichtbar.
+ * Fetches data from the strap, feeds the recording and reconnects by itself after a loss (waiting 1, 2, 4, 8, then 15 s).
+ * The recording goes on meanwhile; the gap stays visible.
  */
 class StrapPipeline(
     private val adapter: StrapAdapter,
     private val session: RecordingSession,
     private val sampleRateHz: Int = 130,
     private val backoffMs: List<Long> = listOf(1000, 2000, 4000, 8000, 15000),
-    private val onSamples: (ShortArray) -> Unit = {},
+    private val onPacket: (Packet) -> Unit = {},
     private val clock: () -> Long,
 ) {
     private val createdAt = clock()
@@ -79,12 +78,12 @@ class StrapPipeline(
         }
         if (link != LinkState.CONNECTED) return
         try {
-            // ohne laufende Aufzeichnung zählen die Indizes ab Bau der Pipeline (Kontakt ausprobieren)
+            // without a recording the indices count from the creation of the pipeline (contact check)
             val origin = if (session.state == SessionState.IDLE) createdAt else session.startEpochMs
             for (p in adapter.read(now, origin)) {
                 contact.feed(p.values)
                 if (recording) session.feed(p.firstIndex, p.values)
-                onSamples(p.values)
+                onPacket(p)
             }
         } catch (e: StrapDisconnected) {
             link = LinkState.RECONNECTING
