@@ -15,6 +15,7 @@ import androidx.test.platform.app.InstrumentationRegistry
 import ekg.core.EcgSimulator
 import ekg.core.EkgEngine
 import ekg.core.FieldKind
+import ekg.core.Format
 import ekg.core.MarkerSource
 import ekg.core.RecordingState
 import ekg.core.Ride
@@ -99,6 +100,18 @@ class E2eTest {
         assertTrue(n != null && n.performAction(AccessibilityNodeInfo.ACTION_CLICK), "“$text” cannot be tapped")
         instr.waitForIdleSync()
     }
+
+    /** Strips on the page that hang below each other, blank ones too. */
+    private fun strips(a: Activity): List<TornStrip> {
+        fun find(v: View): List<TornStrip> = when (v) {
+            is TornStrip -> listOf(v)
+            is ViewGroup -> (0 until v.childCount).flatMap { find(v.getChildAt(it)) }
+            else -> emptyList()
+        }
+        return find(a.window.decorView)
+    }
+
+    private fun stripHeight(a: Activity) = strips(a).first().height
 
     private fun swipe(x0: Int, y0: Int, x1: Int, y1: Int) { shell("input swipe $x0 $y0 $x1 $y1 300"); instr.waitForIdleSync() }
 
@@ -330,8 +343,11 @@ class E2eTest {
         app.delayMs = 3000
         a = start("list")
         see("werden gelesen"); shot("B21-list-loading")
+        assertEquals(3, strips(a).size, "one blank strip for each recording")
         app.delayMs = 0
+        val blank = stripHeight(a)
         see("3 Aufzeichnungen"); shot("B19-list")
+        assertEquals(blank, stripHeight(a), "nothing jumps when the recordings are there")
         val newest = app.engine.store.list().first()
 
         // the strip: starts at the first marker, turns with the keys and the finger
@@ -351,6 +367,8 @@ class E2eTest {
 
         app.delayMs = 4000
         tap("Exportieren"); see("Export läuft"); shot("B24-export-running")
+        val percent = nodes("% fertig").single().text.toString().substringBefore(' ').toInt()
+        await("the export moves on") { (nodes("% fertig").firstOrNull()?.text?.toString()?.substringBefore(' ')?.toInt() ?: 100) > percent }
         see("Exportiert"); shot("B25-export-done")
         app.delayMs = 0
         val files = exportDir.listFiles()!!.sortedBy { it.name }
@@ -446,6 +464,9 @@ class E2eTest {
         var a = start("strap")
         see("Polar H10 7A3F2B21"); tap("Verbinden")
         see("Herzschläge erkannt"); shot("B40-h10-contact")
+        strap.loseLink(8000)
+        see("Kein Signal"); shot("B47-h10-contact-lost")
+        see("Herzschläge erkannt", 60_000)
         finish(a)
 
         app.prefs.curveInField = true
@@ -458,6 +479,7 @@ class E2eTest {
         Thread.sleep(8000)
         karoo.press("marker")
         await("marker set") { app.engine.field().markerText.startsWith("1 Marker") }
+        val tapped = app.engine.field().markerText.substringAfter("letzter bei ")
         shot("B42-h10-ride-curve")
 
         // without the curve nothing is drawn as long as nothing changes; the clock runs by itself
@@ -489,6 +511,7 @@ class E2eTest {
         await("field is fresh again") { karoo.updates > before }
         assertEquals(1, app.engine.field().gapText.substringBefore(' ').toInt(), "only the one real gap")
 
+        val rideClock = app.engine.field().elapsedMs!! / 1000.0
         app.rideState(Ride.IDLE)
         karoo.close()
         finish(host)
@@ -496,15 +519,20 @@ class E2eTest {
         assertEquals("Polar H10", s.strap)
         assertEquals(RecordingState.COMPLETE, s.state)
         assertEquals(1, s.markerCount)
-        assertTrue(s.gapSeconds in 6.0..14.0, "gap ${s.gapSeconds} s")
+        assertTrue(s.gapSeconds in 8.0..25.0, "gap ${s.gapSeconds} s") // out of range for 8 s, then up to 8 s until the next attempt
 
         a = start("list")
         see("Polar H10"); shot("B44-h10-list")
-        tap("Polar H10"); see("ungefiltert"); see("Marker 1"); shot("B45-h10-detail")
+        assertEquals(rideClock, s.durationSec, 1.5, "as long as the clock in the field said")
+        tap("Polar H10"); see("ungefiltert"); see("Marker 1"); see("$tapped ›"); shot("B45-h10-detail")
+        val c = app.engine.store.detail(s.id).contents!!
+        assertEquals(c.seconds(c.markers.single()), c.seconds(c.markers.single().sampleIndex), 0.7, "the strip around the marker has its time")
         tap("Exportieren"); see("Exportiert"); shot("B46-h10-exported")
         val csv = exportDir.listFiles()!!.single { it.name.endsWith("_H10.csv") }
         val rows = csv.readLines().drop(1)
         assertTrue(rows.size > strap.received * 0.95, "${rows.size} of ${strap.received} values in the export")
+        val marker = exportDir.listFiles()!!.single { it.name.endsWith(".ereignisse.csv") }.readLines().single { it.startsWith("marker,") }
+        assertEquals(tapped, Format.short(marker.split(',')[2].toDouble()), "the same time in field, recording and export")
         finish(a)
         await("the strap may sleep", 90_000) { strap.closed && !app.ticking }
     }

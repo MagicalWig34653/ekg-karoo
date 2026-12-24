@@ -43,6 +43,17 @@ class RecorderTest {
         assertEquals(listOf(Marker(100, MarkerSource.LAP_BUTTON)), JournalReader.read(f).markers)
     }
 
+    @Test fun `a radio loss does not shift the times before and after it`() {
+        val f = File.createTempFile("ekgr", ".journal").also { it.deleteOnExit() }
+        val rec = Recorder(JournalWriter.create(f, 130, 0))
+        for (s in 0L until 20) rec.feed(s * 130, ShortArray(130), (s + 1) * 1000)
+        // the strap says 5 s are missing, the clock says 8 s
+        for (s in 25L until 60) rec.feed(s * 130, ShortArray(130), (s + 4) * 1000)
+        rec.stop(CloseReason.NORMAL)
+        val c = JournalReader.read(f)
+        assertEquals(listOf(18.0, 20.0, 28.0, 40.0), listOf(18L, 20, 25, 37).map { c.seconds(it * 130) })
+    }
+
     @Test fun `the marker is on disk even before the stop`() {
         val f = tmp()
         val rec = Recorder(JournalWriter.create(f, 130, 0))

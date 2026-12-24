@@ -221,7 +221,7 @@ class Overview(context: Context, private val contents: JournalContents, private 
         for (x in 0 until width) if (e[2 * x] != JournalContents.MISSING) c.drawLine(x.toFloat(), y(e[2 * x]) + 1, x.toFloat(), y(e[2 * x + 1]), p)
         p.color = context.getColor(R.color.pen)
         p.strokeWidth = 1.5f * resources.displayMetrics.density
-        for (m in contents.markers) { val x = m.sampleIndex * width / total.toFloat(); c.drawLine(x, 2f, x, height - 2f, p) }
+        for (m in contents.markers) { val x = contents.place(m).toLong() * width / total.toFloat(); c.drawLine(x, 2f, x, height - 2f, p) }
     }
 
     override fun onDraw(canvas: Canvas) {

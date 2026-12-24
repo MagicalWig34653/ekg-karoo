@@ -11,6 +11,7 @@ import java.security.MessageDigest
 import java.time.Instant
 import java.time.ZoneOffset
 import java.util.Locale
+import kotlin.math.abs
 
 class ExportException(msg: String, cause: Throwable? = null) : Exception(msg, cause)
 
@@ -29,6 +30,9 @@ fun MarkerSource.label() = when (this) {
  * EDF+: a file has no real gaps (EDF+C). Missing values are stored as digital value −32768 and are also
  * entered as annotation "Luecke" with onset and duration; a real measured value of −32768 becomes −32767.
  * The CSV in contrast holds only real values (gap = jump in the index). Times in UTC.
+ *
+ * All times follow the clock of the recording, not the nominal 130 Hz. EDF knows only one rate per file, so there a data record
+ * lasts as long as 130 values took on average; at less than half a second over the whole ride it stays at one second.
  */
 object Exporter {
     private val MONTHS = listOf("JAN", "FEB", "MAR", "APR", "MAY", "JUN", "JUL", "AUG", "SEP", "OCT", "NOV", "DEC")
@@ -36,7 +40,8 @@ object Exporter {
 
     fun wasExported(journal: File) = File(journal.path + ".exported").exists()
 
-    fun export(journal: File, outDir: File, baseName: String): ExportResult {
+    /** [progress] hears each percent once; nearly all of the time goes into the CSV. */
+    fun export(journal: File, outDir: File, baseName: String, progress: (Int) -> Unit = {}): ExportResult {
         val c = try { JournalReader.read(journal) } catch (e: JournalException) { throw ExportException("File not readable: ${e.message}", e) }
         if (c.status != JournalStatus.COMPLETE) throw ExportException("Recording not closed (${c.status}); recover it first")
         val rate = c.sampleRateHz
@@ -57,6 +62,9 @@ object Exporter {
             digital[(b.firstIndex + i).toInt()] = if (v == GAP_VALUE) (GAP_VALUE + 1).toShort() else v
         }
 
+        var told = 0
+        fun tell(percent: Int) { if (percent > told) { told = percent; progress(percent) } }
+
         outDir.mkdirs()
         val names = listOf("$baseName.edf", "$baseName.csv", "$baseName.ereignisse.csv", "$baseName.sha256")
         val tmps = names.map { File(outDir, "$it.tmp") }
@@ -64,10 +72,12 @@ object Exporter {
         val moved = ArrayList<File>()
         try {
             tmps[0].writeBytes(edf(c, rate, records, digital, gaps))
-            tmps[1].bufferedWriter().use { w -> csv(w, c, rate) }
-            tmps[2].bufferedWriter().use { w -> events(w, c, rate, gaps) }
+            tell(5)
+            tmps[1].bufferedWriter().use { w -> csv(w, c) { tell(5 + it * 85 / 100) } }
+            tmps[2].bufferedWriter().use { w -> events(w, c, gaps) }
             val sums = (0..2).joinToString("") { "${sha256(tmps[it])}  ${names[it]}\n" }
             tmps[3].writeText(sums)
+            tell(99)
             for (i in 0..3) {
                 Files.move(tmps[i].toPath(), finals[i].toPath(), StandardCopyOption.REPLACE_EXISTING)
                 moved += finals[i]
@@ -91,26 +101,28 @@ object Exporter {
         return md.digest().joinToString("") { "%02x".format(it) }
     }
 
-    /** `index / rate` in seconds with six decimals. By hand: a long ride has millions of lines and String.format is slow. */
-    internal fun t6(index: Long, rate: Int): String {
-        val micros = (index * 1_000_000 + rate / 2) / rate
+    /** Seconds with six decimals. By hand: a long ride has millions of lines and String.format is slow. */
+    internal fun t6(micros: Long): String {
         return "${micros / 1_000_000}.${(micros % 1_000_000).toString().padStart(6, '0')}"
     }
 
-    private fun csv(w: BufferedWriter, c: JournalContents, rate: Int) {
+    private fun csv(w: BufferedWriter, c: JournalContents, progress: (Int) -> Unit) {
         w.write("index,t_s,uv\n")
-        for (b in c.samples) b.values.forEachIndexed { i, v ->
-            val idx = b.firstIndex + i
-            w.write("$idx,${t6(idx, rate)},$v\n")
+        c.samples.forEachIndexed { n, b ->
+            b.values.forEachIndexed { i, v ->
+                val idx = b.firstIndex + i
+                w.write("$idx,${t6(c.micros(idx))},$v\n")
+            }
+            progress((n + 1) * 100 / c.samples.size)
         }
     }
 
-    private fun events(w: BufferedWriter, c: JournalContents, rate: Int, gaps: List<GapInfo>) {
+    private fun events(w: BufferedWriter, c: JournalContents, gaps: List<GapInfo>) {
         w.write("art,index,t_s,dauer_s,detail\n")
         data class Ev(val idx: Long, val line: String)
         val evs = ArrayList<Ev>()
-        c.markers.forEach { evs += Ev(it.sampleIndex, "marker,${it.sampleIndex},${t6(it.sampleIndex, rate)},,${it.source.label()}") }
-        gaps.forEach { evs += Ev(it.afterIndex, "luecke,${it.afterIndex},${t6(it.afterIndex, rate)},${t6(it.nextIndex - it.afterIndex, rate)},fehlende Werte") }
+        c.markers.forEach { evs += Ev(it.sampleIndex, "marker,${it.sampleIndex},${t6(c.micros(it))},,${it.source.label()}") }
+        gaps.forEach { evs += Ev(it.afterIndex, "luecke,${it.afterIndex},${t6(c.micros(it.afterIndex))},${t6(c.micros(it.nextIndex) - c.micros(it.afterIndex))},fehlende Werte") }
         evs.sortedBy { it.idx }.forEach { w.write(it.line + "\n") }
     }
 
@@ -132,11 +144,16 @@ object Exporter {
     private fun edf(c: JournalContents, rate: Int, records: Int, digital: ShortArray, gaps: List<GapInfo>): ByteArray {
         val start = Instant.ofEpochMilli(c.startEpochMs).atOffset(ZoneOffset.UTC)
         // annotations per data record
+        val total = c.sampleCount.toLong()
+        val off = c.micros(total) - total * 1_000_000 / rate
+        val recordMicros = if (abs(off) < 500_000) 1_000_000L else c.micros(total) * rate / total
+        fun sec(micros: Long) = t6(micros).removeSuffix(".000000")
+        fun at(idx: Long) = idx.toDouble() / rate * recordMicros / 1e6
         val perRecord = Array(records) { ArrayList<ByteArray>() }
-        for (r in 0 until records) perRecord[r] += "+$r\u0014\u0014\u0000".toByteArray(Charsets.UTF_8) // timestamp of the data record
+        for (r in 0 until records) perRecord[r] += "+${sec(r * recordMicros)}\u0014\u0014\u0000".toByteArray(Charsets.UTF_8) // timestamp of the data record
         fun recOf(idx: Long) = minOf(records - 1, (idx / rate).toInt())
-        c.markers.forEach { perRecord[recOf(it.sampleIndex)] += tal(it.sampleIndex.toDouble() / rate, null, "Marker (${it.source.label()})") }
-        gaps.forEach { perRecord[recOf(it.afterIndex)] += tal(it.afterIndex.toDouble() / rate, (it.nextIndex - it.afterIndex).toDouble() / rate, "Luecke") }
+        c.markers.forEach { val i = c.place(it).toLong(); perRecord[recOf(i)] += tal(at(i), null, "Marker (${it.source.label()})") }
+        gaps.forEach { perRecord[recOf(it.afterIndex)] += tal(at(it.afterIndex), at(it.nextIndex - it.afterIndex), "Luecke") }
         val annBytes = perRecord.map { l -> l.sumOf { it.size } }.max()
         val annSpr = (annBytes + 1) / 2
 
@@ -151,7 +168,7 @@ object Exporter {
         put((256 * (ns + 1)).toString(), 8)
         put("EDF+C", 44)
         put(records.toString(), 8)
-        put("1", 8)
+        put(sec(recordMicros), 8)
         put(ns.toString(), 4)
         // for each field all signals in a row
         put("ECG", 16); put("EDF Annotations", 16)

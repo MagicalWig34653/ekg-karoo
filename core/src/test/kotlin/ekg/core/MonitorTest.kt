@@ -112,7 +112,7 @@ class RecorderResilienceTest {
             if (calls++ < failFirst) throw java.io.IOException("full")
             blocks += firstIndex to values.size
         }
-        override fun appendMarker(sampleIndex: Long, source: MarkerSource) {
+        override fun appendMarker(sampleIndex: Long, source: MarkerSource, atMs: Long) {
             if (calls++ < failFirst) throw java.io.IOException("full")
             markers += sampleIndex
         }
@@ -158,6 +158,6 @@ class RecorderResilienceTest {
         assertEquals(50L, rec.gapSamples)
         assertEquals(1, rec.gapCount)
         assertEquals(1, rec.markerCount)
-        assertEquals(200L, rec.position)
+        assertEquals(200 / 130.0, rec.seconds)
     }
 }

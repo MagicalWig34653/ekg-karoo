@@ -24,6 +24,7 @@ class ReplayedH10(private val app: App) : H10Radio {
     private var strapNs = 850_000_000_000_000_000L
     private var sending = false
     @Volatile private var present = true
+    private var lastPacketAt = -1L
     /** Values sent, and values sent while a ride may have recorded them. */
     @Volatile var sent = 0; private set
     @Volatile var received = 0; private set
@@ -36,8 +37,17 @@ class ReplayedH10(private val app: App) : H10Radio {
             sent += 73
             if (app.engine.activeId != null) received += 73
             strapNs += 73 * 1_000_000_000L * 100 / (130 * 98)
+            lastPacketAt = app.now()
             app.ticks.postDelayed(this, 73_000L * 100 / (130 * 98))
         }
+    }
+
+    /** The heart beats on and the clock of the strap runs on while nobody listens. */
+    private fun catchUp() {
+        val missed = if (lastPacketAt < 0) 0 else app.now() - lastPacketAt - 73_000L * 100 / (130 * 98)
+        if (missed <= 0) return
+        source.skip((missed * 130 * 98 / 100_000).toInt())
+        strapNs += missed * 1_000_000
     }
 
     override fun open(): Boolean {
@@ -48,6 +58,7 @@ class ReplayedH10(private val app: App) : H10Radio {
             strap.onControl(byteArrayOf(0xF0.toByte(), 2, 0, 0, 0))
             strap.onBattery(91)
             sending = true
+            catchUp()
             packet.run()
         }, 300)
         return true
@@ -61,7 +72,7 @@ class ReplayedH10(private val app: App) : H10Radio {
         sending = false
         app.ticks.removeCallbacks(packet)
         strap.onLost()
-        app.ticks.postDelayed({ source.skip((ms * 130 / 1000).toInt()); strapNs += ms * 1_000_000; present = true }, ms)
+        app.ticks.postDelayed({ present = true }, ms)
     }
 }
 

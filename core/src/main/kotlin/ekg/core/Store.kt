@@ -70,7 +70,7 @@ class RecordingStore(private val dir: File) {
                 c.closeReason == CloseReason.RECOVERED -> RecordingState.RECOVERED
                 else -> RecordingState.COMPLETE
             }
-            RecordingSummary(id, c.startEpochMs, c.sampleCount.toDouble() / rate, c.gapSamples.toDouble() / rate,
+            RecordingSummary(id, c.startEpochMs, c.seconds(c.sampleCount.toLong()), c.gapSamples.toDouble() / rate,
                 c.markers.size, state, false, length, preview = preview(c)) to c
         } catch (e: JournalException) {
             RecordingSummary(id, modified, 0.0, 0.0, 0, RecordingState.UNREADABLE, false, length) to null
@@ -87,6 +87,9 @@ class RecordingStore(private val dir: File) {
     }
 
     private fun files(): List<File> = dir.listFiles { x -> x.isFile && x.name.endsWith(".journal") }?.toList() ?: emptyList()
+
+    /** How many there are, without reading them. */
+    val count: Int get() = files().size
 
     /** Newest first. */
     fun list(): List<RecordingSummary> = files().map(::summary).sortedByDescending { it.startEpochMs }

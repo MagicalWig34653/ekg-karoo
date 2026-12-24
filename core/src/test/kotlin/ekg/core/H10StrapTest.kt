@@ -134,14 +134,18 @@ class H10StrapTest {
         assertFailsWith<StrapDisconnected> { strap.read(now + 10_700, now) }
     }
 
-    /** From radio packets to the exported file: a slow strap (127.4 Hz), one loss of 20 s, a stall that delivers late. */
-    @Test fun `packets of a slow strap end up in the export with exactly the one real gap`() {
+    /** A ride with a slow strap (127.4 Hz instead of 130), from the radio packets to the file. */
+    private inner class SlowRide {
         var clock = now
         val dir = File.createTempFile("ekgh10", "").also { it.delete(); it.mkdirs() }
         val strap = H10Strap(FakeRadio())
-        val e = EkgEngine(dir, { clock }, { Settings() }, { strap }, { 1L shl 40 }, { "Polar H10" })
-        val source = EcgSimulator(seed = 5, bpm = 72)
-        var sent = 0
+        val engine = EkgEngine(dir, { clock }, { Settings() }, { strap }, { 1L shl 40 }, { "Polar H10" })
+        private val source = EcgSimulator(seed = 5, bpm = 72)
+        private var sent = 0
+        val elapsed get() = (clock - now) / 1000.0
+
+        init { engine.rideState(Ride.RECORDING); strap.onControl(bytes(0xF0, 0x02, 0x00, 0x00, 0x00)) }
+
         fun drive(seconds: Int, linked: Boolean = true, stall: Boolean = false) {
             val held = ArrayList<ByteArray>()
             repeat(seconds * 10) {
@@ -151,28 +155,82 @@ class H10StrapTest {
                     val data = PolarPmd.frame(source.next(73), 1_000_000_000_000 + (sent * 73 / 127.4 * 1e9).toLong())
                     if (linked && stall) held += data else if (linked) strap.onData(data, clock)
                 }
-                if (it % 5 == 0) e.tick()
+                if (it % 5 == 0) engine.tick()
             }
             held.forEach { strap.onData(it, clock) }
         }
-        e.rideState(Ride.RECORDING); strap.onControl(bytes(0xF0, 0x02, 0x00, 0x00, 0x00))
-        drive(300)
-        drive(3, stall = true)
-        drive(60)
-        assertEquals("keine", e.field().gapText, "no gap from drift or late packets")
-        strap.onLost()
-        drive(20, linked = false)
-        strap.connect(clock); strap.onStreaming()
-        drive(120)
-        e.rideState(Ride.IDLE)
 
-        val s = e.store.list().single()
+        fun loseLink(seconds: Int) {
+            strap.onLost()
+            drive(seconds, linked = false)
+            strap.connect(clock); strap.onStreaming()
+        }
+
+        fun end(): RecordingSummary { engine.rideState(Ride.IDLE); return engine.store.list().single() }
+        fun journal(s: RecordingSummary) = File(dir, "${s.id}.journal")
+    }
+
+    @Test fun `packets of a slow strap end up in the export with exactly the one real gap`() {
+        val r = SlowRide()
+        r.drive(300)
+        r.drive(3, stall = true)
+        r.drive(60)
+        assertEquals("keine", r.engine.field().gapText, "no gap from drift or late packets")
+        r.loseLink(20)
+        r.drive(120)
+
+        val s = r.end()
         assertEquals(RecordingState.COMPLETE, s.state)
-        val c = JournalReader.read(File(dir, "${s.id}.journal"))
+        val c = JournalReader.read(r.journal(s))
         assertEquals(1, c.gaps.size)
         assertEquals(20.0, s.gapSeconds, 3.0)
-        val res = Exporter.export(File(dir, "${s.id}.journal"), File(dir, "usb"), "x")
+        val res = Exporter.export(r.journal(s), File(r.dir, "usb"), "x")
         assertEquals(c.samples.sumOf { it.values.size } + 1, res.csv.readLines().size)
+    }
+
+    @Test fun `a marker has one time, the moment of the tap, in the field, the recording and the export`() {
+        val r = SlowRide()
+        val taps = ArrayList<Double>()
+        val shown = ArrayList<String>()
+        fun tap() {
+            assertTrue(r.engine.marker(MarkerSource.FIELD_TAP))
+            taps += r.elapsed
+            shown += r.engine.field().markerText.substringAfter("letzter bei ")
+        }
+        r.drive(17); r.clock += 400; tap()    // between two packets
+        r.drive(1200); tap()                  // the strap is 24 s behind the clock by now
+        r.strap.onLost(); r.drive(300, linked = false); tap(); r.strap.connect(r.clock); r.strap.onStreaming()
+        r.drive(900); tap()
+        r.drive(5)
+        val whole = r.elapsed
+
+        val s = r.end()
+        val c = JournalReader.read(r.journal(s))
+        assertEquals(listOf("0:17", "20:17", "25:17", "40:17"), shown)
+        assertEquals(shown, c.markers.map { Format.short(c.seconds(it)) }, "the same time in the recording")
+        assertEquals((taps[0] * 127.4), c.markers[0].sampleIndex.toDouble(), 70.0, "on the beat of the tap")
+        assertEquals((taps[1] * 127.4), c.markers[1].sampleIndex.toDouble(), 70.0, "on the beat of the tap")
+        taps.forEachIndexed { i, t -> assertEquals(t, c.seconds(c.markers[i].sampleIndex), 1.0, "place of marker ${i + 1} on the strip") }
+        assertEquals(whole, s.durationSec, 1.0, "as long as the clock in the field said")
+
+        val res = Exporter.export(r.journal(s), File(r.dir, "usb"), "x")
+        val events = res.events.readLines().filter { it.startsWith("marker,") }.map { it.split(',')[2].toDouble() }
+        taps.zip(events).forEach { (t, e) -> assertEquals(t, e, 0.01) }
+        assertEquals(whole, res.csv.readLines().last().split(',')[1].toDouble(), 1.0)
+        val times = res.csv.readLines().drop(1).map { it.split(',')[1].toDouble() }
+        assertTrue(times.zipWithNext().all { (a, b) -> b > a }, "time only goes forward")
+    }
+
+    @Test fun `a marker after the last value stays on the strip`() {
+        val r = SlowRide()
+        r.drive(60)
+        r.strap.onLost(); r.drive(30, linked = false)
+        r.engine.marker(MarkerSource.FIELD_TAP)
+        val s = r.end()
+        val c = JournalReader.read(r.journal(s))
+        assertEquals("1:30", Format.short(c.seconds(c.markers.single())))
+        assertEquals(listOf(780 to 1), c.strip(c.sampleCount - 780, 780).markers)
+        Exporter.export(r.journal(s), File(r.dir, "usb"), "x")
     }
 
     @Test fun `setting the clock forward is not silence`() {

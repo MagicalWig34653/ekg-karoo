@@ -45,6 +45,7 @@ class RecordingSession(
 
     val savedSamples: Long @Synchronized get() = recorder?.savedSamples ?: 0
     val paused: Boolean @Synchronized get() = recorder?.paused ?: false
+    val lastMarker: Marker? @Synchronized get() = recorder?.lastMarker
 
     private fun begin() {
         dir.mkdirs()
@@ -67,14 +68,13 @@ class RecordingSession(
     @Synchronized fun onRideStart() { if (startMode == StartMode.WITH_RIDE && idle()) begin() }
     @Synchronized fun startManual() { if (idle()) begin() }
 
-    @Synchronized fun feed(firstIndex: Long, values: ShortArray) {
-        if (state == SessionState.RECORDING || state == SessionState.STOP_ARMED) recorder!!.feed(firstIndex, values)
+    @Synchronized fun feed(firstIndex: Long, values: ShortArray, atMs: Long = -1) {
+        if (state == SessionState.RECORDING || state == SessionState.STOP_ARMED) recorder!!.feed(firstIndex, values, atMs)
     }
 
     @Synchronized fun marker(source: MarkerSource): Boolean {
         if (state != SessionState.RECORDING && state != SessionState.STOP_ARMED) return false
-        recorder!!.marker(source)
-        return true
+        return recorder!!.marker(source, clock() - startEpochMs)
     }
 
     @Synchronized fun onRidePause(manual: Boolean) { if (state == SessionState.RECORDING) recorder!!.onRidePause(manual) }
@@ -117,7 +117,7 @@ class RecordingSession(
 
     @Synchronized fun stats(): SessionStats {
         val r = recorder
-        return SessionStats(state, (r?.position ?: 0L).toDouble() / sampleRateHz, (r?.gapSamples ?: 0L).toDouble() / sampleRateHz,
+        return SessionStats(state, r?.seconds ?: 0.0, (r?.gapSamples ?: 0L).toDouble() / sampleRateHz,
             r?.gapCount ?: 0, r?.markerCount ?: 0, r?.writeError ?: false)
     }
 

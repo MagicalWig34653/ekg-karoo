@@ -1,5 +1,5 @@
 name: Release
-# A version tag (v0.4) runs all tests, then builds, signs, tries and publishes the APK. Pull requests can never start this
+# A version tag (v0.5) runs all tests, then builds, signs, tries and publishes the APK. Pull requests can never start this
 # workflow, so the signing key is out of their reach.
 on:
   push:
@@ -39,10 +39,21 @@ jobs:
         run: tools/release.sh sign "$(cat RELEASE_NOTES.txt)"
         env:
           EKG_SIGNING_KEY: ${{ secrets.EKG_SIGNING_KEY }}
+      - name: Fetch the version before
+        run: gh release download --pattern ekg.apk --dir build/previous
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          GH_REPO: ${{ github.repository }}
       - name: Create the emulator
         run: sudo chmod 666 /dev/kvm && mkdir -p "$ANDROID_AVD_HOME" && tools/avd.sh
-      - name: Try the signed APK
-        run: SKIP_BUILD=1 THEN="tools/smoke.sh build/release/ekg.apk" tools/e2e.sh none
+      - name: Try the signed APK as an update of the version before
+        run: SKIP_BUILD=1 THEN="tools/smoke.sh build/release/ekg.apk build/previous/ekg.apk" tools/e2e.sh none
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        if: always()
+        with:
+          name: smoke
+          path: build/e2e
+          retention-days: 14
       - name: Publish
         run: gh release create "$GITHUB_REF_NAME" --verify-tag --title "EKG ${GITHUB_REF_NAME#v}" --notes-file RELEASE_NOTES.txt build/release/ekg.apk build/release/manifest.json build/release/SHA256SUMS
         env:

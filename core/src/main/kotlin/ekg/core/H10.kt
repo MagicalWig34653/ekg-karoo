@@ -62,6 +62,7 @@ object PolarPmd {
  *
  * Always measured from the previous packet, never from the start: the H10 samples at 130 Hz ± 2 % (± 5 % in the cold), so a
  * comparison with the clock since the start would report a gap of one second every minute although nothing is missing.
+ * So the index falls behind the clock during a ride; [Recorder] writes down how far.
  */
 class PacketIndexer(private val sampleRateHz: Int) {
     private var end = -1L
@@ -171,7 +172,7 @@ class H10Strap(private val radio: H10Radio) : StrapAdapter {
         }
         if (originMs != origin) { origin = originMs; indexer.reset() }
         return got.filter { it.atMs >= originMs }
-            .map { Packet(indexer.place(it.atMs - originMs, it.values.size, it.strapNs), it.values) }
+            .map { Packet(indexer.place(it.atMs - originMs, it.values.size, it.strapNs), it.values, it.atMs - originMs) }
     }
 
     fun close() {
