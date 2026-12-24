@@ -43,7 +43,7 @@ class H10Adapter(
     private var discovering = false
     private var retries = 0
 
-    override fun open(): Boolean {
+    override fun open(lowPower: Boolean): Boolean {
         val bt = context.getSystemService(BluetoothManager::class.java)?.adapter
         if (closing != null || bt == null || !bt.isEnabled) return false
         ready = false

@@ -93,8 +93,11 @@ class PacketIndexer(private val sampleRateHz: Int) {
 
 /** The radio side of an H10 (Android GATT or a replay). Answers go to [H10Strap]. */
 interface H10Radio {
-    /** Start connecting; false if there is no radio right now. */
-    fun open(): Boolean
+    /**
+     * Start connecting; false if there is no radio right now. With [lowPower] the radio only listens now and then and
+     * keeps the request open until the strap shows up.
+     */
+    fun open(lowPower: Boolean): Boolean
     fun close()
 }
 
@@ -159,7 +162,7 @@ class H10Strap(private val radio: H10Radio) : StrapAdapter {
         }
         close()
         startedAt = nowMs
-        opened = radio.open()
+        opened = radio.open(false)
         return false
     }
 

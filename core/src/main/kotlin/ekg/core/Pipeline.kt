@@ -13,6 +13,10 @@ interface StrapAdapter {
     fun connect(nowMs: Long): Boolean
     /** Strap battery in percent, null until the strap has reported one. */
     val batteryPercent: Int? get() = null
+    /** Somebody looks or the ride goes on: search a missing strap at full strength again for a while. */
+    fun searchAgain(nowMs: Long) {}
+    /** Stop searching and let go of the radio; the next [connect] starts fresh. */
+    fun release() {}
     /** New packets since the last call; throws [StrapDisconnected]. */
     fun read(nowMs: Long, originMs: Long): List<Packet>
 }

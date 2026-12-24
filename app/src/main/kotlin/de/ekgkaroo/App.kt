@@ -75,6 +75,8 @@ class App : Application() {
     @Volatile var demoNoiseUv = 15.0
     /** Tests only: slows reading and exporting down, to see the pages that wait for it. */
     @Volatile var delayMs = 0L
+    /** Tests only: lets this much time pass at once, to get through a long pause. */
+    @Volatile var testTimePassedMs = 0L
     /** Tests only: taking a permission away would end the app. */
     @Volatile var testDenied = false
     /** Tests only: the emulator cannot switch Bluetooth off reliably. */
@@ -101,7 +103,7 @@ class App : Application() {
      * the ride, and a jump would look like a gap.
      */
     @Volatile private var bootEpochMs = 0L
-    fun now(): Long = bootEpochMs + SystemClock.elapsedRealtime()
+    fun now(): Long = bootEpochMs + SystemClock.elapsedRealtime() + testTimePassedMs
     private fun syncClock() {
         val before = bootEpochMs
         bootEpochMs = System.currentTimeMillis() - SystemClock.elapsedRealtime()

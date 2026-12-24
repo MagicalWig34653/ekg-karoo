@@ -51,9 +51,11 @@ class E2eTest {
     private val exportDir = File(Environment.getExternalStoragePublicDirectory(Environment.DIRECTORY_DOCUMENTS), "EKG")
     private val day = 86_400_000L
 
-    private fun shell(cmd: String) {
-        ParcelFileDescriptor.AutoCloseInputStream(instr.uiAutomation.executeShellCommand(cmd)).use { it.readBytes() }
-    }
+    private fun shell(cmd: String): String =
+        ParcelFileDescriptor.AutoCloseInputStream(instr.uiAutomation.executeShellCommand(cmd)).use { String(it.readBytes()) }
+
+    /** What Android itself says: does the app keep the processor awake? */
+    private fun awake() = shell("dumpsys power").lines().any { "PARTIAL_WAKE_LOCK" in it && "ekg:recording" in it }
 
     @Before fun clean() {
         app.rideState(Ride.IDLE)
@@ -69,6 +71,7 @@ class E2eTest {
         app.testStraps = emptyMap()
         app.testBluetoothOff = false
         app.testDenied = false
+        app.testTimePassedMs = 0
         app.updates.source = ""
         app.engine.applySettings()
     }
@@ -561,7 +564,88 @@ class E2eTest {
         await("the strap may sleep", 90_000) { strap.closed && !app.ticking }
     }
 
+    /** Strap taken off during a pause: after half an hour search and processor rest, riding on brings both back. */
+    @Test fun j_pauseWithoutStrap() = withH10 { strap ->
+        val host = field()
+        val karoo = KarooHost(app) { views -> instr.runOnMainSync { host.showField(views, true) } }
+        karoo.show(big = true)
+        app.rideState(Ride.RECORDING)
+        see("Kontakt gut", 30_000)
+        val id = app.engine.activeId
+        app.rideState(Ride.PAUSED_MANUAL)
+        strap.loseLink(3_600_000)
+        see("Kein Signal vom Gurt", 30_000)
+        assertTrue(awake(), "still searching, so awake")
+        app.testTimePassedMs = 3 * 60_000L
+        await("low power search") { strap.opens.lastOrNull() == true }
+        assertTrue(!app.engine.resting)
+        app.testTimePassedMs = 34 * 60_000L
+        see("Gurt fehlt, Suche ruht", 30_000); shot("B48-h10-resting")
+        await("the processor may sleep") { !awake() }
+        val asked = strap.opens.size
+        Thread.sleep(20_000)
+        assertEquals(asked, strap.opens.size, "nothing searches")
+        assertEquals(id, app.engine.activeId)
+
+        strap.back()
+        app.rideState(Ride.RECORDING)
+        see("Kontakt gut", 40_000); shot("B49-h10-goes-on")
+        assertTrue(awake())
+        assertEquals(false, strap.opens[asked], "searched directly")
+        app.rideState(Ride.IDLE)
+        karoo.close(); finish(host)
+        val s = app.engine.store.list().single()
+        assertEquals(RecordingState.COMPLETE, s.state)
+        assertEquals(id, s.id)
+        val c = app.engine.store.detail(s.id).contents!!
+        assertEquals(1, c.gaps.size, "one honest gap")
+        assertTrue(c.samples.first().firstIndex < c.gaps.single().afterIndex, "values before the rest")
+        assertTrue(c.samples.last().firstIndex >= c.gaps.single().nextIndex, "values after it")
+    }
+
+    /** A ride without a chosen strap records nothing and says so. */
+    @Test fun k_rideWithoutStrap() {
+        val host = field()
+        val karoo = KarooHost(app) { views -> instr.runOnMainSync { host.showField(views, false) } }
+        karoo.show(big = false)
+        app.rideState(Ride.RECORDING)
+        see("Kein Gurt gewählt"); shot("B50-field-no-strap")
+        assertNothingClipped(host, "B50-field-no-strap")
+        assertTrue(app.engine.activeId == null)
+        assertTrue(!awake())
+        val list = start("list"); see("erst mit Gurt"); shot("B51-list-no-strap")
+        finish(list)
+        app.rideState(Ride.IDLE)
+        karoo.close(); finish(host)
+        assertEquals(emptyList(), app.engine.store.list())
+    }
+
+    /** After the end the strap stays linked for a minute; the processor stays awake until it has been told to stop. */
+    @Test fun l_awakeUntilTheStrapIsLetGo() = withH10 { strap ->
+        app.rideState(Ride.RECORDING)
+        await("recording with the strap", 30_000) { app.engine.linked() && app.engine.activeId != null }
+        app.rideState(Ride.IDLE)
+        Thread.sleep(5_000)
+        assertTrue(!strap.closed && awake(), "linked and awake")
+        await("strap released", 90_000) { strap.closed && !app.ticking }
+        await("processor free again", 10_000) { !awake() }
+    }
+
+    private fun withH10(test: (ReplayedH10) -> Unit) {
+        for (p in listOf("BLUETOOTH_SCAN", "BLUETOOTH_CONNECT")) shell("pm grant ${app.packageName} android.permission.$p")
+        val strap = ReplayedH10(app)
+        val real = app.h10At
+        app.h10At = { strap.strap }
+        app.prefs.strapAddress = "00:11:22:33:44:5${serial++ % 10}" // a fresh address, so the app builds a fresh adapter
+        app.engine.applySettings()
+        try { test(strap) } finally {
+            app.rideState(Ride.IDLE)
+            app.h10At = real; app.prefs.strapAddress = null; app.testTimePassedMs = 0
+        }
+    }
+
     private companion object {
+        var serial = 0
         val KEYS = setOf(R.id.start, R.id.stop, R.id.stop_confirm, R.id.marker, R.id.resume)
     }
 }

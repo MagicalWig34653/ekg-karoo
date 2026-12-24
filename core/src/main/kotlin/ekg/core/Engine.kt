@@ -7,7 +7,7 @@ enum class Ride { IDLE, RECORDING, PAUSED_AUTO, PAUSED_MANUAL }
 
 data class Settings(val startMode: StartMode = StartMode.WITH_RIDE, val stopOnManualPause: Boolean = false)
 
-enum class FieldKind { OFF, CHECKING, RUNNING, AUTO_PAUSE, MANUAL_PAUSE, POOR, STRAP_LOST, STOP_ARMED, STOPPED }
+enum class FieldKind { OFF, CHECKING, RUNNING, AUTO_PAUSE, MANUAL_PAUSE, POOR, STRAP_LOST, RESTING, STOP_ARMED, STOPPED }
 enum class FieldAction { START, STOP, MARKER, RESUME }
 
 /** Everything the data field shows; `contact == null` means unknown (never guess). */
@@ -65,6 +65,8 @@ class EkgEngine(
     private val freeBytes: () -> Long,
     private val strapName: () -> String,
     private val sampleRateHz: Int = 130,
+    /** False while no real strap is chosen: the ride then records nothing, sample data only starts by hand. */
+    private val strapChosen: () -> Boolean = { true },
 ) {
     private companion object { const val RETRY_MS = 5_000L }
 
@@ -88,6 +90,12 @@ class EkgEngine(
 
     /** The ride is on, but the recording could not start yet; [tick] keeps trying. */
     val waiting: Boolean @Synchronized get() = failedAt >= 0 && ride != Ride.IDLE
+
+    /** Ride paused and strap gone for a long time: nothing searches and the processor may sleep. The recording stays open. */
+    val resting: Boolean @Synchronized get() = false
+
+    /** The screen came on: a missing strap is searched at full strength again. */
+    @Synchronized fun searchAgain() {}
 
     val activeId: String? @Synchronized get() = if (active()) session.id else null
     /** Becomes 1 at most once per recording: the extension then shows the alert of the Karoo. */
