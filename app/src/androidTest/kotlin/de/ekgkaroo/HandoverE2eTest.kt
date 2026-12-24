@@ -254,6 +254,29 @@ class HandoverE2eTest : ScreenTest() {
         finish(a)
     }
 
+    /** Paired, and still fetched by QR code: that phone has another key, the paired one has not said yet that it is there. */
+    @Test fun d_byCodeAlthoughPaired() {
+        record(System.currentTimeMillis() - day, 600)
+        val ride = all().single()
+        val a = start("settings")
+        tap("iPhone koppeln")
+        TestPhone().open(code()).close()
+        see("steht noch aus"); tap("Fertig")
+        tap("Aufzeichnungen"); tap(title(ride)); tap("Ans iPhone übertragen")
+        TestPhone().open(code()).use { s -> s.received(ride.id, sha(s.get(ride.id))) }
+        see("vollständig angekommen und geprüft")
+
+        // Android may end the app and bring it back: no new code for what is done
+        val back = instr.addMonitor(MainActivity::class.java.name, null, false)
+        instr.runOnMainSync { a.recreate() }
+        see("✓ schon einmal übertragen"); scrollDown(); shot("T25-detail-by-code")
+        tap("Aufzeichnung löschen …"); see("schon einmal auf einem iPhone angekommen"); shot("T26-delete-by-code")
+        assertTrue(nodes("unwiederbringlich").isEmpty())
+        tap("Abbrechen"); tap("Aufzeichnungen"); see("✓ schon einmal ans iPhone übertragen")
+        finish(back.lastActivity)
+        instr.removeMonitor(back)
+    }
+
     @Test fun e_anotherWifiOrNone() {
         val a = start("settings")
         tap("iPhone koppeln")
@@ -292,6 +315,13 @@ class HandoverE2eTest : ScreenTest() {
         see("Übertragen geht erst danach"); see("tippe dann noch einmal auf „Ans iPhone übertragen“"); shot("T23-recording")
         assertNull(app.transfer.port)
         tap("Zurück"); see("noch nicht übertragen")
+        // stopped, but it can still be continued
+        app.act("stop"); app.act("stop")
+        tap("Ans iPhone übertragen"); see("Aufzeichnung gestoppt"); shot("T27-stopped")
+        endRide()
+        see("gilt noch") // by itself
+        tap("Abbrechen")
+        app.act("start")
         finish(a)
         a = start("settings")
         see("Übertragen wird erst danach"); shot("T24-settings-recording")

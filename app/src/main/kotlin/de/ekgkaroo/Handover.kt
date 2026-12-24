@@ -13,6 +13,7 @@ import com.google.zxing.BarcodeFormat
 import com.google.zxing.EncodeHintType
 import com.google.zxing.qrcode.QRCodeWriter
 import com.google.zxing.qrcode.decoder.ErrorCorrectionLevel
+import ekg.core.FieldKind
 import ekg.core.Format
 import ekg.core.RecordingSummary
 import ekg.transfer.QrCode
@@ -81,14 +82,14 @@ class Handover(private val app: App, val id: String?, private val changed: (Bool
 
     /** The app was away and has closed the transfer meanwhile; perhaps to change the Wi-Fi. */
     fun returned() = when (step) {
-        Step.ASKING, Step.CODE, Step.NO_WIFI -> ask()
+        Step.ASKING, Step.CODE, Step.NO_WIFI, Step.RECORDING -> ask()
         Step.SENDING -> broken()
         else -> Unit
     }
 
     /** About twice a second while the page is there. */
     fun tick() {
-        if (step == Step.NO_WIFI && app.transfer.hasWifi) ask()
+        if (step == Step.NO_WIFI && app.transfer.hasWifi || step == Step.RECORDING && !app.transfer.busy) ask()
         if (step == Step.SENDING && SystemClock.elapsedRealtime() - heardMs > if (hungUp) BACK_MS else SILENT_MS) broken()
     }
 
@@ -238,9 +239,15 @@ fun LinearLayout.handoverPage(h: Handover, find: (String) -> RecordingSummary?, 
         Handover.Step.RECORDING -> {
             heading(if (pairing) "Koppeln geht erst danach" else "Übertragen geht erst danach")
             sheet {
-                text("● Aufzeichnung läuft", 14f, R.color.rec, bold = true)
-                text("Damit nichts sie stört, überträgt der Karoo währenddessen nichts.", top = 4)
-                text("Beende die Aufzeichnung und tippe dann noch einmal auf „${if (pairing) "iPhone koppeln" else "Ans iPhone übertragen"}“.", top = 6)
+                if ((context.applicationContext as App).engine.field().kind == FieldKind.STOPPED) {
+                    text("✓ Aufzeichnung gestoppt", 14f, R.color.ok, bold = true)
+                    text("Du kannst sie noch bis zu 5 Minuten lang fortsetzen. So lange überträgt der Karoo nichts.", top = 4)
+                    text("Danach erscheint hier der QR-Code.", top = 6)
+                } else {
+                    text("● Aufzeichnung läuft", 14f, R.color.rec, bold = true)
+                    text("Damit nichts sie stört, überträgt der Karoo währenddessen nichts.", top = 4)
+                    text("Beende die Aufzeichnung und tippe dann noch einmal auf „${if (pairing) "iPhone koppeln" else "Ans iPhone übertragen"}“.", top = 6)
+                }
             }
             key("Zurück", Key.SECOND, top = 12) { back() }
         }

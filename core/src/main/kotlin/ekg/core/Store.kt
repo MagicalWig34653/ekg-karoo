@@ -138,10 +138,8 @@ class RecordingStore(private val dir: File) {
     fun delete(id: String, confirmed: Boolean) {
         check(confirmed) { "Deleting needs the confirmation" }
         val f = file(id)
-        File(f.path + ".exported").delete()
-        File(f.path + ".strap").delete()
-        File(f.path + ".phone").delete()
-        check(f.delete()) { "Deleting failed" }
+        check(f.delete()) { "Deleting failed" } // first: whoever reads the list right now finds it whole or not at all
+        for (note in listOf(".exported", ".strap", ".phone")) File(f.path + note).delete()
         known.remove(f.name)
     }
 }

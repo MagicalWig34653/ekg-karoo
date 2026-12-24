@@ -105,7 +105,7 @@ class Transfer(private val app: App) {
             val next = own(properties)
             onTicks { if (next?.address != net?.address || next?.prefixLength != net?.prefixLength) net = next; update() }
         }
-        override fun onLost(network: Network) = onTicks { net = null; update() }
+        override fun onLost(network: Network) = onTicks { net = netNow(); update() } // perhaps there is already another one
     }
 
     private fun own(properties: LinkProperties): LocalNet? =

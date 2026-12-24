@@ -64,6 +64,8 @@ class MainActivity : Activity() {
     private var screen = "list"
     private var detailId: String? = null
     private var dialog: Dialog? = null
+    /** Something new came while a question was open: the page follows when it is answered. */
+    private var late = false
     private var live: (() -> Unit)? = null
     private var scroller: ScrollView? = null
     private var shown = ""
@@ -100,7 +102,8 @@ class MainActivity : Activity() {
 
     override fun onSaveInstanceState(out: Bundle) {
         super.onSaveInstanceState(out)
-        out.putString("screen", screen)
+        // a page that is done would only start all over again
+        out.putString("screen", if (handover?.step == Handover.Step.DONE) if (screen == "pair") "settings" else "detail" else screen)
         out.putString("detail", detailId)
     }
 
@@ -119,7 +122,7 @@ class MainActivity : Activity() {
 
     override fun onResume() {
         super.onResume()
-        app.updates.onChange = { runOnUiThread { if (screen == "list" || screen == "settings") show() } }
+        app.updates.onChange = { runOnUiThread { if (screen == "list" || screen == "settings") follow() } }
         app.updates.check()
         if (screen in WITH_LIST) load()
         show()
@@ -174,11 +177,15 @@ class MainActivity : Activity() {
         if (h != null) h.on(e, byCode) else live?.invoke()
     }
 
+    /** The page with what is new, but an open question stays where it is. */
+    private fun follow() { if (dialog != null) late = true else if (!isFinishing) show() }
+
     private fun stayOnCurve() { curveUntil = System.currentTimeMillis() + CURVE_PAGE_MS }
 
     /** Builds the page anew: the content scrolls, the three tabs stay below. */
     private fun show() {
         dialog.also { dialog = null }?.dismiss()
+        late = false
         // the same page again: stay where the reader is
         val y = if (shown == screen) scroller?.scrollY ?: 0 else 0
         shown = screen
@@ -263,8 +270,7 @@ class MainActivity : Activity() {
         thread {
             Thread.sleep(app.delayMs)
             val all = engine.store.list()
-            // an open question stays where it is, the page follows when it is answered
-            runOnUiThread { recordings = all; if (screen in WITH_LIST && !isFinishing && dialog == null) show() }
+            runOnUiThread { recordings = all; if (screen in WITH_LIST) follow() }
         }
     }
 
@@ -330,11 +336,12 @@ class MainActivity : Activity() {
     /** Whether the iPhone has it, or how far it is; [short] next to the word "iPhone". */
     private fun TextView.phone(id: String, phone: String?, short: Boolean = false) {
         val now = app.transfer.sending?.takeIf { it.id == id }
-        val there = app.transfer.onPhone(phone)
+        val there = phone != null
         val to = if (short) "" else "ans iPhone "
         text = when {
             now != null -> "↑ wird gerade übertragen · ${now.sent * 100 / now.size} %"
-            there -> "✓ ${to}übertragen"
+            app.transfer.onPhone(phone) -> "✓ ${to}übertragen"
+            there -> "✓ schon einmal ${to}übertragen" // by QR code, or before another pairing
             else -> "noch nicht ${to}übertragen"
         }
         typeface = font(now != null)
@@ -474,11 +481,11 @@ class MainActivity : Activity() {
 
     private fun confirmDelete(id: String) {
         val p = engine.store.deletePrompt(id)
-        val there = app.transfer.onPhone(p.phone)
+        val there = p.phone != null
         ask("Aufzeichnung löschen?", "Aufzeichnung löschen", {
             text("${Format.day(p.startEpochMs, System.currentTimeMillis())} · ${Format.duration(p.durationSec)} wird vom Karoo gelöscht.", top = 6)
             if (there) text(SpannableStringBuilder().apply {
-                append("✓ Sie ist auf dem iPhone angekommen.", ForegroundColorSpan(getColor(R.color.ok)), Spanned.SPAN_EXCLUSIVE_EXCLUSIVE)
+                append(if (app.transfer.onPhone(p.phone)) "✓ Sie ist auf dem iPhone angekommen." else "✓ Sie ist schon einmal auf einem iPhone angekommen.", ForegroundColorSpan(getColor(R.color.ok)), Spanned.SPAN_EXCLUSIVE_EXCLUSIVE)
                 setSpan(TypefaceSpan(font(true)), 0, length, Spanned.SPAN_EXCLUSIVE_EXCLUSIVE)
                 if (!p.exported) append(" Hast du sie dort schon gelöscht, ist sie danach ganz weg.")
             }, top = 4)
@@ -500,7 +507,7 @@ class MainActivity : Activity() {
         box.key("Abbrechen", Key.SECOND, top = 12) { d.dismiss() }
         box.key(yes, Key.ALERT) { d.dismiss(); act() }
         d.window?.setBackgroundDrawableResource(android.R.color.transparent)
-        d.setOnDismissListener { if (dialog === d) { dialog = null; if (!isFinishing) show() } }
+        d.setOnDismissListener { if (dialog === d) { dialog = null; if (late) follow() } }
         d.show()
         dialog = d
     }
@@ -730,8 +737,10 @@ class MainActivity : Activity() {
                 pair("steht noch aus", if (pending == null) "…" else if (pending.isEmpty()) "nichts" else howMany(pending.size), last = true)
             }
             if (app.transfer.busy) {
-                text("● Aufzeichnung läuft", 13f, R.color.rec, bold = true, top = 4)
-                text("Übertragen wird erst danach, damit nichts die Aufzeichnung stört.", 12f)
+                val stopped = engine.field().kind == FieldKind.STOPPED
+                text(if (stopped) "✓ Aufzeichnung gestoppt" else "● Aufzeichnung läuft", 13f, if (stopped) R.color.ok else R.color.rec, bold = true, top = 4)
+                text(if (stopped) "Übertragen wird, sobald sie sich nicht mehr fortsetzen lässt, also in höchstens 5 Minuten."
+                    else "Übertragen wird erst danach, damit nichts die Aufzeichnung stört.", 12f)
             } else if (paired != null && !pending.isNullOrEmpty())
                 text("Kommt, sobald EKG am iPhone offen ist und dort „Neue von selbst holen“ an ist. Was du dort gelöscht hast, kommt nicht noch einmal.", 12f, R.color.muted, top = 2)
             if (paired == null) key("iPhone koppeln") { open("pair") }
