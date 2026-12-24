@@ -3,6 +3,9 @@ package de.ekgkaroo
 import android.app.Activity
 import android.content.Intent
 import android.graphics.Bitmap
+import android.graphics.Canvas
+import android.graphics.Color
+import android.graphics.drawable.AdaptiveIconDrawable
 import android.graphics.Rect
 import android.os.Environment
 import android.os.ParcelFileDescriptor
@@ -445,6 +448,24 @@ class E2eTest {
         assertEquals(before, asked)
         server.close()
         finish(a)
+    }
+
+    /** The launcher icon as the system loads it: the dot strip with one orange dot, in the colours of the theme. */
+    @Test fun i_appIcon() {
+        val icon = app.packageManager.getApplicationIcon(app.packageName) as AdaptiveIconDrawable
+        val bmp = Bitmap.createBitmap(1080, 1080, Bitmap.Config.ARGB_8888) // ten pixels per unit of the drawing
+        val canvas = Canvas(bmp)
+        for (layer in listOf(icon.background, icon.foreground)) { layer.setBounds(0, 0, 1080, 1080); layer.draw(canvas) }
+        File(shots, "icon-$theme.png").outputStream().use { bmp.compress(Bitmap.CompressFormat.PNG, 100, it) }
+        shell("input keyevent KEYCODE_HOME"); Thread.sleep(2000)
+        swipe(240, 700, 240, 100); see("EKG"); shot("icon-launcher") // the app list of the emulator's launcher
+        val (ground, off, on) = if (theme == "dark") Triple("#111214", "#2C2E32", "#F3F3F1") else Triple("#E3E5E9", "#C6C9CF", "#17181A")
+        fun colorAt(x: Int, y: Int) = String.format("#%06X", bmp.getPixel(x, y) and 0xFFFFFF)
+        assertEquals(ground, colorAt(100, 100), "ground")
+        assertEquals(off, colorAt(307, 307), "unlit dot")
+        assertEquals(on, colorAt(307, 618), "lit dot")
+        assertEquals("#FF6A1A", colorAt(514, 359), "tip of the peak")
+        assertEquals(255, Color.alpha(bmp.getPixel(0, 0)), "the ground fills the layer")
     }
 
     /**

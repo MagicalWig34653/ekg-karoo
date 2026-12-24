@@ -8,8 +8,8 @@ android {
         minSdk = 30
         targetSdk = 31 // Karoo 3: Android 12
         // increase with every version: the Karoo and the app itself compare this number
-        versionCode = 5
-        versionName = "0.5"
+        versionCode = 6
+        versionName = "0.6"
         // where to look for a newer version (tools/release.sh sets it); empty = this build never goes online
         val manifestUrl = providers.gradleProperty("ekg.manifestUrl").getOrElse("")
         manifestPlaceholders["manifestUrl"] = manifestUrl

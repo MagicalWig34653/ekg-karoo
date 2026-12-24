@@ -1,4 +1,2 @@
-Marker sitzen genau an der Stelle, an der du getippt hast, und haben im Feld, in der Aufzeichnung und im Export dieselbe Zeit.
-Dauer und Zeiten stimmen auch bei langen Fahrten mit der Uhr überein, wenn der Gurt etwas schneller oder langsamer misst.
-Beim Export siehst du, wie weit er ist.
-Frühere Aufzeichnungen bleiben erhalten und lesbar.
+EKG hat ein neues App-Symbol: der Streifen aus Punkten mit der orangen Spitze.
+Frühere Aufzeichnungen und Einstellungen bleiben erhalten.

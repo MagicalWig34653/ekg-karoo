@@ -18,4 +18,8 @@
     <color name="on_key">#FFFFFF</color>
     <color name="key_dot">#FF4B55</color>
     <color name="key2">#D8D6D3</color>
+    <!-- launcher icon: the dot strip -->
+    <color name="launcher_ground">#E3E5E9</color>
+    <color name="launcher_dot_off">#C6C9CF</color>
+    <color name="launcher_dot_on">#17181A</color>
 </resources>
