@@ -27,6 +27,8 @@ fun MarkerSource.label() = when (this) {
 object Exporter {
     private val MONTHS = listOf("JAN", "FEB", "MAR", "APR", "MAY", "JUN", "JUL", "AUG", "SEP", "OCT", "NOV", "DEC")
     private const val GAP_VALUE = Short.MIN_VALUE
+    /** Nine days at 130 Hz. */
+    private const val MAX_VALUES = 100_000_000L
 
     /** Dateiname ohne Endung: Zeitstempel (Ortszeit, `yyyy-MM-dd_HHmm`) und woher die Werte kommen. */
     fun baseName(localStamp: String, strap: String?) = localStamp + if (strap == "Polar H10") "_H10" else "_Beispiel"
@@ -40,6 +42,8 @@ object Exporter {
         val rate = c.sampleRateHz
         val total = c.samples.maxOfOrNull { it.firstIndex + it.values.size } ?: 0L
         if (total == 0L) throw ExportException("Aufzeichnung ist leer")
+        // everything is put together in memory
+        if (total > MAX_VALUES) throw ExportException("Aufzeichnung ist zu lang")
         val records = ((total + rate - 1) / rate).toInt()
         val padded = records.toLong() * rate
 
@@ -71,7 +75,7 @@ object Exporter {
                 moved += finals[i]
             }
             journal.sibling(".exported").writeAll("${Clock.System.now()}\n${outDir.pathString}/$baseName\n".encodeToByteArray())
-        } catch (e: IOException) {
+        } catch (e: Exception) { // also a value that does not fit its field: a file that cannot be exported never ends the app
             moved.forEach { it.remove() }
             tmps.forEach { it.remove() }
             throw ExportException("Export gescheitert: ${e.message}", e)

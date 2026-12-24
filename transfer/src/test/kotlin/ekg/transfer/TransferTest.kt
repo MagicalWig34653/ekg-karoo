@@ -28,6 +28,7 @@ class TransferTest {
     private val received = CopyOnWriteArrayList<String>()
     private val events = CopyOnWriteArrayList<TransferEvent>()
     private val servers = ArrayList<TransferServer>()
+    @Volatile private var from: String? = null
     @Volatile private var recording = false
     @Volatile private var time = 0L
 
@@ -38,7 +39,7 @@ class TransferTest {
     }
     private val recordings = object : Recordings {
         override fun finished() = files.map { (id, f) -> Recording(id, f, 1_797_000_000_000, "Beispieldaten") }
-        override fun received(id: String) { this@TransferTest.received += id }
+        override fun received(id: String, phoneKey: ByteArray) { this@TransferTest.received += id; from = phoneId(phoneKey) }
     }
 
     private companion object {
@@ -78,7 +79,8 @@ class TransferTest {
 
     @Test fun `one QR code hands out exactly the chosen recording and then ends`() {
         val (server, qr) = one()
-        TestPhone().open(qr).use { s ->
+        val phone = TestPhone()
+        phone.open(qr).use { s ->
             val item = s.list().single()
             assertEquals(RIDE, item.getString("id"))
             assertEquals("Beispieldaten", item.getString("source"))
@@ -88,6 +90,7 @@ class TransferTest {
             assertTrue(received.isEmpty(), "nothing counts as received before the phone has said so")
             s.received(RIDE, sha(bytes))
             assertEquals(listOf(RIDE), received)
+            assertEquals(phoneId(phone.keys.public.encoded), from)
         }
         await("the server is closed") { closed() == listOf(TransferEvent.Reason.DONE) }
         assertFailsWith<ConnectException> { Socket(HOST, server.port).close() }
@@ -300,6 +303,23 @@ class TransferTest {
             assertTrue(try { while (s.getInputStream().read() >= 0) Unit; true } catch (e: java.net.SocketTimeoutException) { false } catch (e: IOException) { true })
             s.close()
         }
+    }
+
+    @Test fun `one address cannot take all the places`() {
+        val (server, qr) = one()
+        val silent = List(6) { Socket(HOST, server.port).apply { soTimeout = 300 } }
+        Thread.sleep(500)
+        assertEquals(2, silent.count { try { it.getInputStream().read() >= 0 } catch (e: java.net.SocketTimeoutException) { true } catch (e: IOException) { false } })
+        silent.forEach { it.close() }
+        await("room again") { runCatching { TestPhone().open(qr).close() }.isSuccess }
+    }
+
+    @Test fun `a pairing that cannot be kept is none for the phone either`() {
+        val access = Access.pairing({ time })
+        val server = TransferServer(identity, LocalNet(HOST, 8), 0, access, recordings, { true }) {
+            if (it is TransferEvent.Connected) throw IOException("the page is gone")
+        }.also { servers += it }
+        assertFailsWith<IOException> { TestPhone().open(qr(server, access)) }
     }
 
     @Test fun `only the own Wi-Fi`() {

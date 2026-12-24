@@ -3,11 +3,13 @@ package ekg.transfer
 import org.json.JSONArray
 import org.json.JSONObject
 import java.io.ByteArrayOutputStream
+import java.io.DataInputStream
 import java.io.File
 import java.net.Inet4Address
 import java.net.InetAddress
 import java.net.ServerSocket
 import java.nio.ByteBuffer
+import java.security.MessageDigest
 import java.text.SimpleDateFormat
 import java.util.Collections
 import java.util.Date
@@ -15,6 +17,9 @@ import java.util.Locale
 import java.util.TimeZone
 import java.util.concurrent.atomic.AtomicInteger
 import java.util.zip.CRC32
+import javax.net.ssl.KeyManagerFactory
+import javax.net.ssl.SSLContext
+import javax.net.ssl.SSLServerSocket
 import kotlin.concurrent.thread
 import kotlin.system.exitProcess
 
@@ -30,6 +35,7 @@ import kotlin.system.exitProcess
  *   drop <n>           the connection is lost at the n-th next moment the Karoo asks itself whether it may go on (every request, every 32 KB)
  *   spoil <id>         the file arrives with a wrong byte
  *   impostor           another device answers at the same address with its own key
+ *   babble <what>      a QR code to something that has the right key but does not keep to the protocol
  *   unpair             the pairing is ended on the Karoo
  *   move               the Karoo gets another port
  *   state              JSON: port, paired, connections, onPhone, pieces (steps of a percent sent), service (Bonjour name)
@@ -38,7 +44,7 @@ import kotlin.system.exitProcess
 class DemoKaroo(private val dir: File) : AutoCloseable {
     private val net = LocalNet(InetAddress.getByName("127.0.0.1") as Inet4Address, 8)
     private val list = Collections.synchronizedList(ArrayList<Recording>())
-    private val onPhone = Collections.synchronizedSet(LinkedHashSet<String>())
+    private val onPhone = Collections.synchronizedMap(LinkedHashMap<String, String>())
     private val connected = AtomicInteger()
     @Volatile private var riding = false
     @Volatile private var dropAfter = Int.MAX_VALUE
@@ -48,18 +54,20 @@ class DemoKaroo(private val dir: File) : AutoCloseable {
     private var shown: Pair<ServerIdentity, Access>? = null
     private var paired: ServerIdentity? = null
     private var port = 0
+    /** Where the paired phone looks for it, also after a QR code for one recording. */
+    private var pairedPort = 0
     private var clockMs = System.currentTimeMillis() - 86_400_000
 
     private val recordings = object : Recordings {
         override fun finished() = synchronized(list) { list.toList() }
-        override fun received(id: String) { onPhone += id }
+        override fun received(id: String, phoneKey: ByteArray) { onPhone[id] = phoneId(phoneKey) }
     }
 
     @Synchronized private fun serve(identity: ServerIdentity, access: Access, port: Int) {
         server?.close()
         server = TransferServer(identity, net, port, access, recordings, ::allowed) { e ->
             when (e) {
-                is TransferEvent.Connected -> { connected.incrementAndGet(); if (e.pairedNow) { phone = e.phoneKey; paired = identity } }
+                is TransferEvent.Connected -> { connected.incrementAndGet(); if (e.pairedNow) { phone = e.phoneKey; paired = identity; pairedPort = this.port } }
                 is TransferEvent.Progress -> pieces += 1
                 is TransferEvent.Unpaired -> { phone = null; paired = null }
                 else -> Unit
@@ -82,7 +90,8 @@ class DemoKaroo(private val dir: File) : AutoCloseable {
         shown = null
         server?.close(); server = null
         val key = phone ?: return
-        serve(paired ?: return, Access.paired(key), port)
+        serve(paired ?: return, Access.paired(key), pairedPort)
+        pairedPort = port
     }
 
     private fun show(access: Access): String {
@@ -107,12 +116,55 @@ class DemoKaroo(private val dir: File) : AutoCloseable {
             "drop" -> { dropAfter = w[1].toInt(); "ok" }
             "spoil" -> { spoil(list.first { it.id == w[1] }.file); "ok" }
             "impostor" -> { serve(testIdentity(), shown?.second ?: Access.paired(phone!!), port); "ok" }
+            "babble" -> babble(w[1])
             "unpair" -> { phone = null; paired = null; backToPaired(); "ok" }
-            "move" -> { synchronized(this) { server?.close(); server = null; port = 0 }; backToPaired(); port.toString() }
+            "move" -> { synchronized(this) { server?.close(); server = null; pairedPort = 0 }; backToPaired(); port.toString() }
             "state" -> JSONObject().put("port", port).put("paired", phone != null).put("connections", connected.get())
-                .put("onPhone", JSONArray(onPhone)).put("pieces", pieces).put("service", paired?.serviceName ?: "").toString()
+                .put("onPhone", JSONArray(onPhone.filterValues { p -> phone.let { it == null || phoneId(it) == p } }.keys)).put("pieces", pieces).put("service", paired?.serviceName ?: "").toString()
             else -> "?"
         }
+    }
+
+    /** Says one thing at once and one after every message, then hangs up. */
+    private fun babble(what: String): String {
+        val store = testKey()
+        val keys = KeyManagerFactory.getInstance(KeyManagerFactory.getDefaultAlgorithm()).apply { init(store, PASSWORD) }
+        val sockets = SSLContext.getInstance("TLS").apply { init(keys.keyManagers, null, null) }.serverSocketFactory
+        val listener = sockets.createServerSocket(0, 8, net.address) as SSLServerSocket
+        listener.enabledProtocols = arrayOf(if (what == "old") "TLSv1.2" else "TLSv1.3")
+        fun say(b: ByteArray) = ByteBuffer.allocate(4 + b.size).putInt(b.size).put(b).array()
+        fun say(s: String) = say(s.toByteArray())
+        val nonce = say("""{"nonce":"${"A".repeat(43)}="}""")
+        val ok = say("""{"ok":true}""")
+        fun list(id: String, size: Long) = say("""{"recordings":[{"id":"$id","size":$size,"sha256":"${"a".repeat(64)}"}]}""")
+        val words = when (what) {
+            "huge" -> listOf(byteArrayOf(127, -1, -1, -1))
+            "negative" -> listOf(byteArrayOf(-1, -1, -1, -1))
+            "noise" -> listOf(say(ByteArray(100) { 7 }))
+            "deep" -> listOf(say("[".repeat(100_000)))
+            "array" -> listOf(say("[]"))
+            "short" -> listOf(say("""{"nonce":"AAAA"}"""))
+            "number" -> listOf(nonce, ok, say("""{"recordings":5}"""))
+            "path" -> listOf(nonce, ok, list("../../x", 100))
+            "endless" -> listOf(nonce, ok, list("20261224-101112", Long.MAX_VALUE))
+            "other" -> listOf(nonce, ok, list("20261224-101112", 100), say("""{"size":99,"sha256":"${"b".repeat(64)}"}"""))
+            else -> listOf(nonce, ok)
+        }
+        thread(isDaemon = true) {
+            while (true) listener.accept().use { s ->
+                runCatching {
+                    val input = DataInputStream(s.getInputStream())
+                    words.forEachIndexed { i, w ->
+                        if (i > 0) { input.readNBytes(input.readInt()); if (i == 1) connected.incrementAndGet() }
+                        s.getOutputStream().run { write(w); flush() }
+                    }
+                    s.soTimeout = 2000
+                    input.read()
+                }
+            }
+        }
+        val fingerprint = MessageDigest.getInstance("SHA-256").digest(store.getCertificate("k").encoded)
+        return QrCode(QrCode.Kind.ONE_RECORDING, net.address, listener.localPort, System.currentTimeMillis() / 1000 + 300, ByteArray(QrCode.CODE_SIZE), fingerprint).text()
     }
 
     private fun add(parts: Int): String {

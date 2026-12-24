@@ -174,6 +174,27 @@ class JournalContents(
 }
 
 object JournalReader {
+    /** Places in a recording: 95 days at 130 Hz. Beyond that a file is damaged. */
+    private const val MAX_INDEX = 1L shl 30
+    private const val MAX_MS = 100L * 86_400_000
+
+    /**
+     * For a file from another device: throws unless it is a complete recording as a Karoo writes it, of at most two days and with
+     * at most 10 000 markers. So nothing the app does with its recordings has to deal with more.
+     */
+    @Throws(JournalException::class, IOException::class)
+    fun checkImport(file: PlatformFile) {
+        val c = read(file)
+        fun must(ok: Boolean, what: String) { if (!ok) throw JournalException("Not from a Karoo: $what") }
+        must(c.status == JournalStatus.COMPLETE, "unfinished")
+        must(c.sampleRateHz in 100..1000, "rate")
+        must(c.startEpochMs in 0..4_102_444_800_000, "start") // until 2100
+        must(c.sampleCount in 1..48 * 3600 * c.sampleRateHz, "length")
+        must(c.samples.size <= 200_000 && c.clock.size <= 200_000 && c.markers.size <= 10_000, "number of blocks")
+        // after a crash the last seconds are missing, but not the marker in them
+        must(c.markers.all { it.sampleIndex <= c.sampleCount + 60L * c.sampleRateHz }, "marker behind the end")
+    }
+
     @Throws(JournalException::class, IOException::class)
     fun read(file: PlatformFile): JournalContents {
         val b = file.readAll()
@@ -183,7 +204,7 @@ object JournalReader {
         if (version !in 1..JournalFormat.NEWEST_READABLE) throw JournalException("Version $version unbekannt")
         val rate = b.shortAt(5).toInt() and 0xFFFF
         val start = b.longAt(7)
-        if (b.intAt(15) != JournalFormat.crc(b, 0, JournalFormat.HEADER_SIZE - 4)) throw JournalException("Kopf beschädigt")
+        if (b.intAt(15) != JournalFormat.crc(b, 0, JournalFormat.HEADER_SIZE - 4) || rate == 0) throw JournalException("Kopf beschädigt")
 
         val samples = ArrayList<SampleBlock>()
         val markers = ArrayList<Marker>()
@@ -205,6 +226,7 @@ object JournalReader {
                 JournalFormat.T_SAMPLES -> {
                     if (len < 8 || (len - 8) % 2 != 0) { status = JournalStatus.DAMAGED; break }
                     val first = b.longAt(pos + 5)
+                    if (first !in 0..MAX_INDEX) { status = JournalStatus.DAMAGED; break }
                     val vals = ShortArray((len - 8) / 2) { b.shortAt(pos + 13 + 2 * it) }
                     if (nextExpected >= 0 && first > nextExpected) gaps += GapInfo(nextExpected, first)
                     nextExpected = first + vals.size
@@ -212,12 +234,14 @@ object JournalReader {
                 }
                 JournalFormat.T_MARKER -> {
                     val src = if (len == 9 || len == 17) MarkerSource.of(b[pos + 5 + 8].toInt()) else null
-                    if (src == null) { status = JournalStatus.DAMAGED; break }
-                    markers += Marker(b.longAt(pos + 5), src, if (len == 17) b.longAt(pos + 14) else -1)
+                    val at = if (len == 17) b.longAt(pos + 14) else -1L
+                    if (src == null || b.longAt(pos + 5) !in 0..MAX_INDEX || at !in -1..MAX_MS) { status = JournalStatus.DAMAGED; break }
+                    markers += Marker(b.longAt(pos + 5), src, at)
                 }
                 JournalFormat.T_CLOCK -> {
                     // an index twice would divide by zero later
-                    if (len != 16 || clock.isNotEmpty() && b.longAt(pos + 5) <= clock.last().sampleIndex) { status = JournalStatus.DAMAGED; break }
+                    if (len != 16 || clock.isNotEmpty() && b.longAt(pos + 5) <= clock.last().sampleIndex ||
+                        b.longAt(pos + 5) !in 0..MAX_INDEX || b.longAt(pos + 13) !in 0..MAX_MS) { status = JournalStatus.DAMAGED; break }
                     clock += ClockPoint(b.longAt(pos + 5), b.longAt(pos + 13))
                 }
                 else -> {
