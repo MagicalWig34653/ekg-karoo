@@ -148,7 +148,7 @@ class MainActivity : Activity() {
     }
 
     private fun frame(page: View, tabs: Boolean) {
-        val root = column(this).apply { setBackgroundColor(getColor(R.color.desk)) }
+        val root = column(this).apply { setBackgroundColor(getColor(R.color.desk)); clipChildren = true } // the tabs stay in front
         val scroll = ScrollView(this).apply { addView(page); isVerticalScrollBarEnabled = false }
         scroller = scroll
         root.addView(scroll, LinearLayout.LayoutParams(-1, 0, 1f))

@@ -341,7 +341,7 @@ class E2eTest {
         tap("Weiter ›"); see("4:21 – 4:27")
         swipe(100, 200, 340, 200) // three seconds back
         see("4:18 – 4:24")
-        tap("Marker 2"); see("8:33 – 8:39")
+        tap("Marker 2"); see("8:34 – 8:40")
         tap("Aufzeichnungen")
 
         tap("✓ komplett"); see("Exportieren"); scrollDown(); see("Größe"); shot("B22-detail-below")

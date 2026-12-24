@@ -133,8 +133,8 @@ private fun Context.tile(scale: Scale): Bitmap {
             p.color = getColor(R.color.grid_minor)
             for (i in 1..4) { c.drawLine(i * w / 5f, 0f, i * w / 5f, h.toFloat(), p); c.drawLine(0f, i * h / 5f, w.toFloat(), i * h / 5f, p) }
             p.color = getColor(R.color.grid_major)
-            c.drawLine(0f, 0f, 0f, h.toFloat(), p)
-            c.drawLine(0f, 0f, w.toFloat(), 0f, p)
+            c.drawRect(0f, 0f, 2f, h.toFloat(), p)
+            c.drawRect(0f, 0f, w.toFloat(), 2f, p)
         }
     }
 }
@@ -173,6 +173,7 @@ class StripView(context: Context, private val scale: Scale = Scale.PAGE, private
     fun scaleLabel(): String = strip?.let { Placed(it, scale, maxOf(height, 1)).scale.label } ?: scale.label
 
     override fun onDraw(canvas: Canvas) {
+        canvas.clipRect(0, 0, width, height) // the page around it does not cut anything off
         shift.setTranslate(-(from.toLong() * scale.pxPerSec % (RATE * scale.pxPerSec) / RATE.toFloat()), 0f)
         paper.shader.setLocalMatrix(shift)
         canvas.drawPaint(paper)

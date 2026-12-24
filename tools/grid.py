@@ -14,7 +14,7 @@ def tile(paper, minor, major):
     for y in range(H):
         row = b""
         for x in range(W):
-            row += rgb(major if x == 0 or y == 0 else minor if x % 32 == 0 or y % 10 == 0 else paper)
+            row += rgb(major if x < 2 or y < 2 else minor if x % 32 == 0 or y % 10 == 0 else paper)
         rows += b"\0" + row
     chunk = lambda kind, data: struct.pack(">I", len(data)) + kind + data + struct.pack(">I", zlib.crc32(kind + data))
     return b"\x89PNG\r\n\x1a\n" + chunk(b"IHDR", struct.pack(">IIBBBBB", W, H, 8, 2, 0, 0, 0)) + chunk(b"IDAT", zlib.compress(rows, 9)) + chunk(b"IEND", b"")

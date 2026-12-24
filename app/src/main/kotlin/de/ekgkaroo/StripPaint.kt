@@ -48,11 +48,11 @@ class Placed(val strip: Strip, paper: Scale, height: Int) {
 
 /** Ink, blank paper and pen marks of a strip. The colours come from the paints, so the field can tint each layer by theme. */
 class StripPaint(density: Float) {
-    val ink = Paint(Paint.ANTI_ALIAS_FLAG).apply { style = Paint.Style.STROKE; strokeWidth = 1.2f * density; strokeJoin = Paint.Join.ROUND; color = Color.BLACK }
+    val ink = Paint(Paint.ANTI_ALIAS_FLAG).apply { style = Paint.Style.STROKE; strokeWidth = 1.6f * density; strokeJoin = Paint.Join.ROUND; color = Color.BLACK }
     val blank = Paint().apply { color = Color.BLACK }
     val dashes = Paint().apply { style = Paint.Style.STROKE; strokeWidth = density / 2; pathEffect = DashPathEffect(floatArrayOf(3 * density, 3 * density), 0f); color = Color.BLACK }
     val note = Paint(Paint.ANTI_ALIAS_FLAG).apply { textSize = 11 * density; textAlign = Paint.Align.CENTER; color = Color.BLACK }
-    val pen = Paint(Paint.ANTI_ALIAS_FLAG).apply { style = Paint.Style.STROKE; strokeWidth = 1.5f * density; strokeCap = Paint.Cap.ROUND; color = Color.BLACK }
+    val pen = Paint(Paint.ANTI_ALIAS_FLAG).apply { style = Paint.Style.STROKE; strokeWidth = 1.7f * density; strokeCap = Paint.Cap.ROUND; color = Color.BLACK }
     val number = Paint(Paint.ANTI_ALIAS_FLAG).apply { textSize = 11 * density; textAlign = Paint.Align.CENTER; isFakeBoldText = true; color = Color.BLACK }
     private val radius = 8 * density
     private val path = Path()
