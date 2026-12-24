@@ -55,10 +55,11 @@ jobs:
         run: sudo chmod 666 /dev/kvm && mkdir -p "$ANDROID_AVD_HOME" && tools/avd.sh
       - name: Whole app in the emulator
         run: SKIP_BUILD=1 tools/e2e.sh ${{ matrix.theme }}
-      # pictures of every state, all with sample data
+      # pictures of every state, all with sample data; only kept to look into a failed run
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
-        if: always()
+        if: failure()
+        continue-on-error: true
         with:
           name: e2e-${{ matrix.theme }}
           path: build/e2e
-          retention-days: 14
+          retention-days: 3
