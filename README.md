@@ -8,9 +8,9 @@ sich die Aufzeichnung wie ein Papierstreifen durchblättern und per USB exportie
 > Bei Beschwerden (Brustschmerz, Atemnot, Schwindel, Herzstolpern) Fahrt abbrechen und zum Arzt, im Notfall 112.
 
 <table><tr>
-<td><img src="docs/images/field.png" width="240" alt="EKG-Feld in der Fahrt: Zeit, Kontakt gut, gespeichert, Lücken, Gurt-Akku, Marker, Tasten STOPP und Marker"></td>
-<td><img src="docs/images/list.png" width="240" alt="Liste der Aufzeichnungen, jede als abgerissener Papierstreifen"></td>
-<td><img src="docs/images/detail.png" width="240" alt="Eine Aufzeichnung: sechs Sekunden EKG, darunter die ganze Fahrt im Überblick"></td>
+<td><img src="docs/images/field.png" width="240" alt="EKG-Feld in der Fahrt: Zeit, Kontakt gut, alle 5 Sekunden gesichert, Papierstreifen mit Marker, Tasten STOPP und Marker"><br>Das Feld in der Fahrt, hier mit eingeschalteter Kurve</td>
+<td><img src="docs/images/list.png" width="240" alt="Liste der Aufzeichnungen, jede als abgerissener Papierstreifen"><br>Die Aufzeichnungen</td>
+<td><img src="docs/images/detail.png" width="240" alt="Eine Aufzeichnung: sechs Sekunden EKG, darunter die ganze Fahrt im Überblick"><br>Durchblättern am Karoo</td>
 </tr></table>
 
 Alle Bilder zeigen Beispieldaten.
