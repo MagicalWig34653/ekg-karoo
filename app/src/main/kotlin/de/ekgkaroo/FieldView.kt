@@ -19,7 +19,7 @@ object FieldView {
     )
 
     /** In these states values arrive, so there is a curve to show. */
-    fun hasCurve(f: Field) = f.elapsedMs != null && f.kind != FieldKind.STRAP_LOST && f.kind != FieldKind.MANUAL_PAUSE
+    fun hasCurve(f: Field) = f.elapsedMs != null && f.kind !in listOf(FieldKind.STRAP_LOST, FieldKind.MANUAL_PAUSE, FieldKind.RESTING)
 
     fun render(context: Context, f: Field, big: Boolean, demo: Boolean, strip: FieldStrip? = null): RemoteViews {
         val v = RemoteViews(context.packageName, R.layout.field)
@@ -47,7 +47,7 @@ object FieldView {
         val calm = f.kind == FieldKind.RUNNING || f.kind == FieldKind.AUTO_PAUSE || f.kind == FieldKind.STOPPED
         val mark = when {
             armed || f.kind == FieldKind.OFF -> ""
-            f.kind == FieldKind.MANUAL_PAUSE -> "‖ "
+            f.kind == FieldKind.MANUAL_PAUSE || f.kind == FieldKind.RESTING -> "‖ "
             lost -> "✕ "
             poor -> "▲ "
             f.kind == FieldKind.STOPPED -> "✓ "

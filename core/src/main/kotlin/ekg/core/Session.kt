@@ -77,6 +77,8 @@ class RecordingSession(
         return recorder!!.marker(source, clock() - startEpochMs)
     }
 
+    @Synchronized fun flush() { recorder?.flush() }
+
     @Synchronized fun onRidePause(manual: Boolean) { if (state == SessionState.RECORDING) recorder!!.onRidePause(manual) }
     @Synchronized fun onRideResume() { if (state == SessionState.RECORDING) recorder!!.onRideResume() }
 

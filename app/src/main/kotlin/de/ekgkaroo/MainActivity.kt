@@ -230,11 +230,12 @@ class MainActivity : Activity() {
         }
         if (all != null && all.isEmpty()) sheet {
             text("Noch keine Aufzeichnung.", 15f, bold = true)
-            text(
-                if (app.prefs.startMode == StartMode.WITH_RIDE) "Sie beginnt von selbst, sobald du eine Fahrt startest."
-                else "Starte sie im EKG-Feld mit „Starten“.", top = 4,
-            )
-            if (app.demo) text("Noch ist kein Gurt gewählt: Bis dahin werden Beispieldaten aufgezeichnet.", color = R.color.warn, top = 4)
+            text(when {
+                app.prefs.startMode != StartMode.WITH_RIDE -> "Starte sie im EKG-Feld mit „Starten“."
+                app.demo -> "Mit der Fahrt beginnt sie erst, wenn ein Gurt gewählt ist."
+                else -> "Sie beginnt von selbst, sobald du eine Fahrt startest."
+            }, top = 4)
+            if (app.demo) text("Noch ist kein Gurt gewählt.", color = R.color.warn, top = 4)
             key("Gurt wählen") { open("strap") }
         }
         if (all == null) repeat(minOf(3, engine.store.count)) { blank() }
@@ -497,6 +498,7 @@ class MainActivity : Activity() {
     private fun choose(address: String?) {
         app.prefs.strapAddress = address
         engine.applySettings()
+        app.wake() // a ride may be waiting for this strap
         open("contact")
     }
 
@@ -549,7 +551,7 @@ class MainActivity : Activity() {
 
     private fun LinearLayout.contact() {
         heading("Kontakt prüfen")
-        text("${app.strapName} · noch keine Aufzeichnung", 12f, R.color.muted)
+        text("${app.strapName} · ${if (engine.activeId == null) "noch keine Aufzeichnung" else "Aufzeichnung läuft"}", 12f, R.color.muted)
         if (app.demo) addView(stamp(context), LinearLayout.LayoutParams(-2, -2).apply { topMargin = dp(6) })
         val strip = StripView(context).apply { live = true }
         addView(strip, LinearLayout.LayoutParams(-1, dp(92)).apply { topMargin = dp(8); marginStart = -dp(10); marginEnd = -dp(10) })

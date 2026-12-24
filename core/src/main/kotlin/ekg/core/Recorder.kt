@@ -110,6 +110,9 @@ class Recorder(
 
     @Synchronized fun onRideResume() = resume()
 
+    /** Writes a started block out now, before the processor is allowed to sleep. */
+    @Synchronized fun flush() { if (!stopped) flushAll() }
+
     /** Pauses the recording (values are discarded), the journal stays open. */
     @Synchronized fun pause() { flushAll(); paused = true }
 

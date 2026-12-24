@@ -6,7 +6,8 @@ import kotlin.test.*
 private class FakeRadio(var available: Boolean = true) : H10Radio {
     var opened = 0
     var closed = 0
-    override fun open(): Boolean { opened++; return available }
+    val lowPower = ArrayList<Boolean>()
+    override fun open(lowPower: Boolean): Boolean { opened++; this.lowPower += lowPower; return available }
     override fun close() { closed++ }
 }
 
@@ -132,6 +133,63 @@ class H10StrapTest {
         assertEquals(1, strap.read(now + 700, now).size)
         assertTrue(strap.read(now + 10_000, now).isEmpty())
         assertFailsWith<StrapDisconnected> { strap.read(now + 10_700, now) }
+    }
+
+    /** Asks every second like the pipeline does (at most every 15 s there), from [from] to [to] seconds. */
+    private fun H10Strap.search(from: Int, to: Int) { for (s in from..to) connect(now + s * 1000L) }
+
+    @Test fun `after two minutes without the strap it waits in low power and leaves the request open`() {
+        val radio = FakeRadio()
+        val strap = H10Strap(radio)
+        strap.search(0, 119)
+        assertEquals(List(12) { false }, radio.lowPower, "as before: a new direct try every ten seconds")
+        strap.search(120, 3600)
+        assertEquals(List(12) { false } + true, radio.lowPower, "one low power request, never restarted")
+        strap.onLost() // the link attempt failed
+        strap.search(3601, 3700)
+        assertEquals(List(12) { false } + true + true, radio.lowPower)
+    }
+
+    @Test fun `short dropouts are searched directly, each one for two minutes of its own`() {
+        val radio = FakeRadio()
+        val strap = H10Strap(radio)
+        strap.connect(now); strap.onStreaming(); strap.connect(now + 1_000)
+        for (s in listOf(100, 500, 900)) {
+            strap.onLost(); strap.search(s, s + 60)
+            strap.onStreaming(); strap.connect(now + (s + 61) * 1000L)
+        }
+        assertFalse(true in radio.lowPower)
+    }
+
+    @Test fun `searching again is direct for half a minute, then low power`() {
+        val radio = FakeRadio()
+        val strap = H10Strap(radio)
+        strap.search(0, 600)
+        radio.lowPower.clear()
+        strap.searchAgain(now + 601_000)
+        strap.search(601, 629)
+        assertEquals(listOf(false, false, false), radio.lowPower)
+        strap.search(630, 900)
+        assertEquals(listOf(false, false, false, true), radio.lowPower)
+    }
+
+    @Test fun `searching again early does not shorten the first two minutes`() {
+        val radio = FakeRadio()
+        val strap = H10Strap(radio)
+        strap.search(0, 10)
+        strap.searchAgain(now + 10_000)
+        strap.search(11, 119)
+        assertFalse(true in radio.lowPower)
+    }
+
+    @Test fun `after release the search starts over, directly`() {
+        val radio = FakeRadio()
+        val strap = H10Strap(radio)
+        strap.search(0, 300)
+        strap.release()
+        strap.connect(now + 301_000)
+        assertEquals(false, radio.lowPower.last())
+        assertEquals(radio.opened - 1, radio.closed, "the request before was given up")
     }
 
     /** A ride with a slow strap (127.4 Hz instead of 130), from the radio packets to the file. */

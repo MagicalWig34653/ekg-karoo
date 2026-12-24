@@ -1,6 +1,7 @@
 package de.ekgkaroo
 
 import android.app.Application
+import android.bluetooth.BluetoothAdapter
 import android.content.BroadcastReceiver
 import android.content.Context
 import android.content.Intent
@@ -61,6 +62,10 @@ const val MITBIH = "mitbih"
 
 /** Without anybody looking, the strap is let go after this time (not at once: riders flip through their pages). */
 private const val LINGER_MS = 60_000L
+/** After a recording the processor stays awake until the strap has been told to stop, at most this long. */
+private const val LETTING_GO_MS = LINGER_MS + 5_000
+/** The strap link says goodbye for a second. */
+private const val GOODBYE_MS = 1_500L
 
 class App : Application() {
     lateinit var prefs: Prefs
@@ -75,6 +80,8 @@ class App : Application() {
     @Volatile var demoNoiseUv = 15.0
     /** Tests only: slows reading and exporting down, to see the pages that wait for it. */
     @Volatile var delayMs = 0L
+    /** Tests only: lets this much time pass at once, to get through a long pause. */
+    @Volatile var testTimePassedMs = 0L
     /** Tests only: taking a permission away would end the app. */
     @Volatile var testDenied = false
     /** Tests only: the emulator cannot switch Bluetooth off reliably. */
@@ -92,6 +99,7 @@ class App : Application() {
     private val lock by lazy { power.newWakeLock(PowerManager.PARTIAL_WAKE_LOCK, "ekg:recording").apply { setReferenceCounted(false) } }
     private var h10: Pair<String, H10Strap>? = null
     private var awake = false
+    private var holding = false
     private var neededAt = 0L
     /** Called after every tick while recording (the extension shows its alert). */
     @Volatile var onTick: (() -> Unit)? = null
@@ -101,7 +109,7 @@ class App : Application() {
      * the ride, and a jump would look like a gap.
      */
     @Volatile private var bootEpochMs = 0L
-    fun now(): Long = bootEpochMs + SystemClock.elapsedRealtime()
+    fun now(): Long = bootEpochMs + SystemClock.elapsedRealtime() + testTimePassedMs
     private fun syncClock() {
         val before = bootEpochMs
         bootEpochMs = System.currentTimeMillis() - SystemClock.elapsedRealtime()
@@ -118,11 +126,16 @@ class App : Application() {
             ::adapter,
             { StatFs(filesDir.path).availableBytes },
             { strapName },
+            strapChosen = { !demo },
         )
         updates.check()
         registerReceiver(object : BroadcastReceiver() {
-            override fun onReceive(context: Context, intent: Intent) { if (viewers.isNotEmpty()) wake() }
-        }, IntentFilter(Intent.ACTION_SCREEN_ON))
+            override fun onReceive(context: Context, intent: Intent) {
+                // Bluetooth coming back may have dropped the waiting request without a word, so it is made anew
+                ticks.post { engine.searchAgain() }
+                if (viewers.isNotEmpty()) wake()
+            }
+        }, IntentFilter(Intent.ACTION_SCREEN_ON).apply { addAction(BluetoothAdapter.ACTION_STATE_CHANGED) })
     }
 
     // --- When there is something to do ---
@@ -150,8 +163,7 @@ class App : Application() {
         override fun run() {
             engine.tick()
             val recording = engine.activeId != null || engine.waiting
-            // keep the processor awake only while recording
-            if (recording) { if (!lock.isHeld) lock.acquire(12 * 3_600_000L) } else if (lock.isHeld) lock.release()
+            keepProcessorAwake(recording)
             val watched = viewers.isNotEmpty() && screenOn
             if (watched) for (v in viewers) try { v() } catch (e: RemoteException) {
                 Log.w("EKG", "The page with the field is gone", e)
@@ -164,10 +176,24 @@ class App : Application() {
         }
     }
 
+    /** Awake while recording, but not while the recording rests; afterwards until the strap is let go. */
+    private fun keepProcessorAwake(recording: Boolean) {
+        if (recording && !engine.resting) {
+            if (!holding || !lock.isHeld) lock.acquire(12 * 3_600_000L)
+            holding = true
+        } else if (recording) {
+            if (lock.isHeld) lock.release()
+        } else if (holding) {
+            holding = false
+            lock.acquire(LETTING_GO_MS)
+        }
+    }
+
     private fun sleep() {
         Log.i("EKG", "Nobody is looking and nothing is recorded: strap released")
         awake = false
         h10?.second?.close()
+        ticks.postDelayed({ if (!awake && lock.isHeld) lock.release() }, GOODBYE_MS)
     }
 
     /** A running clockwork, for tests. */
