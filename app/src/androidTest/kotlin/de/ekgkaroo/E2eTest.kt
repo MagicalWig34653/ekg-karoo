@@ -586,8 +586,11 @@ class E2eTest {
         see("Kontakt gut", 30_000)
         val id = app.engine.activeId
         app.rideState(Ride.PAUSED_MANUAL)
+        val linkedBy = strap.opens.size
         strap.loseLink(3_600_000)
         see("Kein Signal vom Gurt", 30_000)
+        // the two minutes start with the first search, not before
+        await("searching") { strap.opens.size > linkedBy }
         assertTrue(awake(), "still searching, so awake")
         app.testTimePassedMs = 3 * 60_000L
         await("low power search") { strap.opens.lastOrNull() == true }
@@ -618,6 +621,7 @@ class E2eTest {
 
     /** A ride without a chosen strap records nothing and says so. */
     @Test fun k_rideWithoutStrap() {
+        await("processor free after the last recording", 70_000) { !awake() }
         val host = field()
         val karoo = KarooHost(app) { views -> instr.runOnMainSync { host.showField(views, false) } }
         karoo.show(big = false)
@@ -653,6 +657,7 @@ class E2eTest {
         app.engine.applySettings()
         try { test(strap) } finally {
             app.rideState(Ride.IDLE)
+            app.removeViewers() // a failed test leaves its field behind
             app.h10At = real; app.prefs.strapAddress = null; app.testTimePassedMs = 0
         }
     }
