@@ -12,6 +12,7 @@ import android.os.SystemClock
 import android.security.keystore.KeyGenParameterSpec
 import android.security.keystore.KeyProperties
 import android.util.Log
+import ekg.core.RecordingSummary
 import ekg.transfer.Access
 import ekg.transfer.LocalNet
 import ekg.transfer.QrCode
@@ -20,6 +21,7 @@ import ekg.transfer.Recordings
 import ekg.transfer.ServerIdentity
 import ekg.transfer.TransferEvent
 import ekg.transfer.TransferServer
+import ekg.transfer.phoneId
 import org.json.JSONException
 import org.json.JSONObject
 import java.io.IOException
@@ -42,7 +44,7 @@ class Pairing(val alias: String, val phoneKey: ByteArray, val name: String, val 
             json?.let(::JSONObject)?.run {
                 Pairing(getString("alias"), Base64.getDecoder().decode(getString("phoneKey")), getString("name"), getLong("since"), getInt("port"))
             }
-        } catch (e: JSONException) { null }
+        } catch (e: JSONException) { null } catch (e: IllegalArgumentException) { null }
     }
 }
 
@@ -74,6 +76,9 @@ class Transfer(private val app: App) {
         private set
     /** Tests only: the emulator is reached through a tunnel that ends elsewhere. */
     @Volatile var testNet: LocalNet? = null
+
+    /** Whether the iPhone has this recording: the paired one, or without a pairing the one that got it by QR code. */
+    fun onPhone(r: RecordingSummary): Boolean = r.phone != null && pairing.let { it == null || phoneId(it.phoneKey) == r.phone }
 
     private var open = false
     private var net: LocalNet? = null
@@ -135,12 +140,15 @@ class Transfer(private val app: App) {
         shown = null
     }
 
-    fun unpair() = onTicks { forget(); update() }
+    /** Also ends a QR code that is still on the screen, and with it the connection of the phone that used it. */
+    fun unpair() = onTicks { hide(); forget(); update() }
 
+    /** First the pairing: it has to be gone even if the key store fails. */
     @Synchronized private fun forget() {
-        pairing?.let { Keys.delete(it.alias) }
-        pairing = null
+        val before = pairing
         app.prefs.pairing = null
+        pairing = null
+        before?.let { Keys.delete(it.alias) }
     }
 
     /** Opens, closes or changes the server to what applies now. Called with every tick, so a recording that begins closes it. */
@@ -163,6 +171,8 @@ class Transfer(private val app: App) {
         } catch (e: IOException) {
             Log.w("EKG", "Transfer cannot start", e)
             serving = null // the next tick tries again
+        } catch (e: Exception) { // the key store has many ways to fail; it stays closed until the app is opened again
+            Log.w("EKG", "Transfer has no key", e)
         }
     }
 
@@ -170,7 +180,7 @@ class Transfer(private val app: App) {
         val started = TransferServer(identity, net, port, access, recordings, { app.engine.activeId == null && !app.engine.waiting }) { event(it, access) }
         server = started
         this.port = started.port
-        if (access.onlyId == null) announce(identity.serviceName, started.port)
+        if (access.kind == null) announce(identity.serviceName, started.port)
         Log.i("EKG", "Transfer reachable on port ${started.port}")
     }
 
@@ -189,16 +199,16 @@ class Transfer(private val app: App) {
     private fun event(e: TransferEvent, access: Access) {
         when (e) {
             is TransferEvent.Connected -> if (e.pairedNow) keep(e, access)
-            is TransferEvent.Unpaired -> { forget(); onTicks(::update) }
+            is TransferEvent.Unpaired -> { forget(); onTicks { hide(); update() } }
             is TransferEvent.Closed -> if (e.reason != TransferEvent.Reason.CLOSED) onTicks { if (shown?.access === access) { hide(); update() } }
             else -> Unit
         }
         onEvent?.invoke(e)
     }
 
-    /** The pairing is stored before the phone hears that it worked. */
+    /** The pairing is stored before the phone hears that it worked; if the page was left just now, it does not work. */
     @Synchronized private fun keep(e: TransferEvent.Connected, access: Access) {
-        val s = shown?.takeIf { it.access === access } ?: return
+        val s = shown?.takeIf { it.access === access } ?: throw IOException("the QR code is gone")
         val before = pairing
         val next = Pairing(s.alias, e.phoneKey, e.name, System.currentTimeMillis(), port ?: 0)
         app.prefs.pairing = next.json()
@@ -223,7 +233,7 @@ class Transfer(private val app: App) {
     private val recordings = object : Recordings {
         private val store get() = app.engine.store
         override fun finished() = store.finished(exclude = app.engine.activeId).map { Recording(it.id, store.file(it.id), it.startEpochMs, it.strap) }
-        override fun received(id: String) = store.markOnPhone(id)
+        override fun received(id: String, phoneKey: ByteArray) = store.markOnPhone(id, phoneId(phoneKey))
     }
 
     private fun onTicks(block: () -> Unit) { app.ticks.post(block) }
@@ -233,7 +243,7 @@ class Transfer(private val app: App) {
 private object Keys {
     private val store get() = KeyStore.getInstance("AndroidKeyStore").apply { load(null) }
 
-    fun all(): List<String> = store.aliases().toList()
+    fun all(): List<String> = try { store.aliases().toList() } catch (e: Exception) { Log.w("EKG", "Key store", e); emptyList() }
 
     fun create(alias: String): ServerIdentity {
         KeyPairGenerator.getInstance(KeyProperties.KEY_ALGORITHM_EC, "AndroidKeyStore").run {
@@ -250,5 +260,6 @@ private object Keys {
         ServerIdentity(getKey(alias, null) as? PrivateKey ?: return null, getCertificate(alias) as X509Certificate)
     }
 
-    fun delete(alias: String) = store.deleteEntry(alias)
+    /** What stays because of an error is tidied up the next time the app is opened. */
+    fun delete(alias: String) { try { store.deleteEntry(alias) } catch (e: Exception) { Log.w("EKG", "Key not deleted", e) } }
 }

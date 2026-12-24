@@ -90,14 +90,16 @@ class StoreTest {
         File(d, "broken.journal").writeBytes(ByteArray(50) { 3 })
         val store = RecordingStore(d)
         assertEquals(listOf("b", "a"), store.finished(exclude = "running").map { it.id })
-        assertFalse(store.list().any { it.onPhone })
-        store.markOnPhone("a")
-        assertEquals(listOf("a"), store.list().filter { it.onPhone }.map { it.id })
-        assertTrue(RecordingStore(d).list().first { it.id == "a" }.onPhone, "also after a restart")
+        assertTrue(store.list().all { it.phone == null })
+        store.markOnPhone("a", "0a1b")
+        assertEquals(mapOf("a" to "0a1b"), store.list().filter { it.phone != null }.associate { it.id to it.phone })
+        assertEquals("0a1b", RecordingStore(d).list().first { it.id == "a" }.phone, "also after a restart")
+        store.markOnPhone("a", "2c3d")
+        assertEquals("2c3d", store.list().first { it.id == "a" }.phone, "another phone")
         store.delete("a", confirmed = true)
         make(d, "a", 1_000, 5)
-        assertFalse(store.list().first { it.id == "a" }.onPhone, "the note goes with the recording")
-        assertFailsWith<NoSuchElementException> { store.markOnPhone("../x") }
+        assertNull(store.list().first { it.id == "a" }.phone, "the note goes with the recording")
+        assertFailsWith<NoSuchElementException> { store.markOnPhone("../x", "0a1b") }
     }
 
     @Test fun `an unknown id is an error`() {

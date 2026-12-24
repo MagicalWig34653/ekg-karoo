@@ -64,7 +64,7 @@ class CrossDeviceTest {
         await("the ride is saved", 20) { app.engine.activeId == null && !app.engine.waiting }
     }
 
-    private fun onPhone() = app.engine.store.list().filter { it.onPhone }.size
+    private fun onPhone() = app.engine.store.list().filter(app.transfer::onPhone).size
 
     @Test fun pairedOnceThenByItself() {
         ride()

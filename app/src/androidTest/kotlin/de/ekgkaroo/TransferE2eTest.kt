@@ -89,7 +89,7 @@ class TransferE2eTest {
     private fun sha(b: ByteArray) = MessageDigest.getInstance("SHA-256").digest(b).joinToString("") { "%02x".format(it) }
     private fun file(id: String) = File(app.recordings, "$id.journal")
     private fun keys() = KeyStore.getInstance("AndroidKeyStore").run { load(null); aliases().toList() }
-    private fun onPhone() = app.engine.store.list().filter { it.onPhone }.map { it.id }
+    private fun onPhone() = app.engine.store.list().filter(app.transfer::onPhone).map { it.id }
 
     @Test fun oneRecordingByQrCode() {
         val now = System.currentTimeMillis()
@@ -157,14 +157,42 @@ class TransferE2eTest {
         next.open(again).close()
         app.transfer.hideCode()
         await("open for the new phone") { app.transfer.port != null && app.transfer.pairing?.name == "Neues iPhone" }
+        assertEquals(emptyList(), onPhone(), "the new one has nothing yet")
         assertFailsWith<IOException> { phone.open(qr.address, app.transfer.port!!, qr.fingerprint) }
         assertEquals(1, keys().size)
 
         app.transfer.unpair()
-        await("closed without a pairing") { app.transfer.port == null }
+        await("closed without a pairing") { app.transfer.pairing == null && app.transfer.port == null }
         assertNull(app.prefs.pairing)
         assertEquals(emptyList(), keys())
         assertNotNull(file(first).takeIf { it.exists() })
+    }
+
+    @Test fun unpairedWhileTheCodeIsStillOnTheScreen() {
+        record(System.currentTimeMillis() - 86_400_000, 5)
+        open()
+        val session = TestPhone().open(code(app.transfer::showPairing))
+        assertEquals(1, session.list().size)
+        assertNotNull(app.transfer.pairing)
+        app.transfer.unpair()
+        await("closed") { app.transfer.port == null }
+        assertTrue(session.hungUp())
+        assertNull(app.prefs.pairing)
+        await("the key is gone") { keys().isEmpty() }
+    }
+
+    @Test fun aPairingWithoutItsKeyIsForgotten() {
+        open()
+        TestPhone().open(code(app.transfer::showPairing)).close()
+        app.transfer.hideCode()
+        await("paired") { app.transfer.port != null }
+        close()
+        await("closed with the app") { app.transfer.port == null }
+        KeyStore.getInstance("AndroidKeyStore").run { load(null); aliases().toList().forEach(::deleteEntry) }
+        open()
+        await("forgotten") { app.transfer.pairing == null && app.prefs.pairing == null }
+        assertNull(app.transfer.port)
+        assertNull(Pairing.of("""{"alias":"a","phoneKey":"%%%","name":"iPhone","since":0,"port":1}"""), "a note that cannot be read is none")
     }
 
     @Test fun nothingIsOpenWithoutAReason() {

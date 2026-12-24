@@ -34,12 +34,15 @@ interface Recordings {
     /** Never the running one. */
     fun finished(): List<Recording>
     /** The phone has the whole file and has checked it. */
-    fun received(id: String)
+    fun received(id: String, phoneKey: ByteArray)
 }
+
+/** Short for the key of a phone, to remember which one it was. */
+fun phoneId(key: ByteArray): String = MessageDigest.getInstance("SHA-256").digest(key).take(8).joinToString("") { "%02x".format(it) }
 
 /** What the page shows. Called from the threads of the server. */
 sealed interface TransferEvent {
-    /** A phone was let in; [phoneKey] is what a pairing has to keep. The phone hears of it only afterwards. */
+    /** A phone was let in; [phoneKey] is what a pairing has to keep. The phone hears of it only afterwards, and not at all if this throws. */
     class Connected(val phoneKey: ByteArray, val name: String, val pairedNow: Boolean) : TransferEvent
     class Progress(val id: String, val sent: Long, val size: Long) : TransferEvent
     class Received(val id: String) : TransferEvent
@@ -78,6 +81,8 @@ class TransferServer(
     private companion object {
         /** A phone needs one connection; more are only for coming back while the old one is not noticed as lost yet. */
         const val MAX_CONNECTIONS = 8
+        /** Of these from one address before it has signed in, so nobody takes all the places. */
+        const val MAX_WAITING = 2
         const val MAX_REQUEST = 1024
         const val IDLE_MS = 30_000
         const val MAX_NAME = 40
@@ -95,6 +100,7 @@ class TransferServer(
     val port: Int = listener.localPort
     private val closed = AtomicBoolean()
     private val connections = ConcurrentHashMap.newKeySet<SSLSocket>()
+    private val waiting = ConcurrentHashMap.newKeySet<SSLSocket>()
     private val timers = ScheduledThreadPoolExecutor(1) { r -> Thread(r, "ekg-transfer-timer").apply { isDaemon = true } }
     private var signedIn: SSLSocket? = null
 
@@ -135,8 +141,10 @@ class TransferServer(
                 if (!closed.get()) Thread.sleep(100)
                 continue
             }
-            if (!allowed() || socket.inetAddress !in net || connections.size >= MAX_CONNECTIONS) { abort(socket); continue }
+            if (!allowed() || socket.inetAddress !in net || connections.size >= MAX_CONNECTIONS ||
+                waiting.count { it.inetAddress == socket.inetAddress } >= MAX_WAITING) { abort(socket); continue }
             connections += socket
+            waiting += socket
             if (closed.get()) abort(socket)
             thread(name = "ekg-transfer-phone", isDaemon = true) {
                 val end = try { serve(socket) } catch (e: Exception) {
@@ -145,6 +153,7 @@ class TransferServer(
                     null
                 } finally {
                     connections -= socket
+                    waiting -= socket
                     runCatching { socket.close() }
                 }
                 end?.let(::close)
@@ -162,8 +171,11 @@ class TransferServer(
         val nonce = ByteArray(32).also { SecureRandom().nextBytes(it) }
         out.reply(JSONObject().put("nonce", Base64.getEncoder().encodeToString(nonce)))
 
-        signIn(input.request(), nonce)?.let { out.refuse(it.wire); return null }
+        val hello = input.request()
+        signIn(hello, nonce)?.let { out.refuse(it.wire); return null }
+        val phoneKey = Base64.getDecoder().decode(hello.getString("key"))
         hurry.cancel(false)
+        waiting -= socket
         socket.soTimeout = IDLE_MS
         synchronized(this) { signedIn.also { signedIn = socket } }?.let(::abort)
         out.reply(JSONObject().put("ok", true))
@@ -178,7 +190,7 @@ class TransferServer(
                     "received" -> {
                         val r = find(request)
                         if (request.optString("sha256") != sha256(r.file)) throw No("changed")
-                        recordings.received(r.id)
+                        recordings.received(r.id, phoneKey)
                         onEvent(TransferEvent.Received(r.id))
                         out.reply(JSONObject().put("ok", true))
                         if (access.onlyId != null) return TransferEvent.Reason.DONE

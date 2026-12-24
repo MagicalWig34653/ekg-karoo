@@ -2,7 +2,6 @@ package ekg.core
 
 import java.io.File
 import java.io.IOException
-import java.time.Instant
 import java.util.concurrent.ConcurrentHashMap
 
 enum class RecordingState { COMPLETE, RECOVERED, OPEN, DAMAGED, UNREADABLE }
@@ -20,8 +19,8 @@ data class RecordingSummary(
     val strap: String? = null,
     /** Six seconds for the list: around the first marker, otherwise from the middle. */
     val preview: Strip? = null,
-    /** The phone has said that it has the whole file. */
-    val onPhone: Boolean = false,
+    /** The phone that has said last that it has the whole file. */
+    val phone: String? = null,
 )
 
 class RecordingDetail(val summary: RecordingSummary, val contents: JournalContents?) {
@@ -59,7 +58,7 @@ class RecordingStore(private val dir: File) {
     private fun withNotes(s: RecordingSummary, f: File) = s.copy(
         exported = Exporter.wasExported(f),
         strap = File(f.path + ".strap").takeIf { it.isFile }?.readText()?.ifBlank { null },
-        onPhone = File(f.path + ".phone").isFile,
+        phone = File(f.path + ".phone").takeIf { it.isFile }?.readText()?.trim()?.ifEmpty { null },
     )
 
     private fun read(f: File): Pair<RecordingSummary, JournalContents?> {
@@ -103,7 +102,7 @@ class RecordingStore(private val dir: File) {
     fun finished(exclude: String? = null): List<RecordingSummary> =
         list().filter { it.id != exclude && (it.state == RecordingState.COMPLETE || it.state == RecordingState.RECOVERED) }
 
-    fun markOnPhone(id: String) = File(file(id).path + ".phone").writeText("${Instant.now()}\n")
+    fun markOnPhone(id: String, phone: String) = File(file(id).path + ".phone").writeText("$phone\n")
 
     fun detail(id: String): RecordingDetail = read(file(id)).let { (s, c) -> RecordingDetail(s, c) }
 

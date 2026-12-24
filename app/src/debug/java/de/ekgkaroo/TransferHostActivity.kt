@@ -40,15 +40,21 @@ class TransferHostActivity : Activity() {
         val shown: (QrCode?) -> Unit = { qr -> runOnUiThread { if (qr == null) line.append("kein WLAN\n") else image.setImageBitmap(bitmap(qr.text())) } }
         // `--ez tunnel true`: reached with `adb forward` on 127.0.0.1 instead of over the Wi-Fi
         if (intent.getBooleanExtra("tunnel", false)) app.transfer.testNet = LocalNet(InetAddress.getByName("127.0.0.1") as Inet4Address, 8)
-        app.transfer.appOpen(true)
         val id = intent.getStringExtra("id")
-        image.postDelayed({ if (id == null) app.transfer.showPairing(shown) else app.transfer.showOne(id, shown) }, 1000)
+        image.postDelayed({
+            if (isFinishing) return@postDelayed
+            app.transfer.appOpen(true) // now the page before this one has closed it for itself
+            if (id == null) app.transfer.showPairing(shown) else app.transfer.showOne(id, shown)
+        }, 1000)
     }
 
-    override fun onDestroy() {
+    /** Before the next page opens the transfer for itself. */
+    override fun onPause() {
         app.transfer.onEvent = null
-        app.transfer.hideCode()
-        super.onDestroy()
+        app.transfer.appOpen(false)
+        app.transfer.testNet = null
+        finish()
+        super.onPause()
     }
 
     private fun describe(e: TransferEvent) = when (e) {
