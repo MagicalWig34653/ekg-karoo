@@ -480,6 +480,9 @@ class E2eTest {
         karoo.press("marker")
         await("marker set") { app.engine.field().markerText.startsWith("1 Marker") }
         val tapped = app.engine.field().markerText.substringAfter("letzter bei ")
+        // the Karoo takes about one drawing per second, so the marker may only be on the next one
+        val drawn = karoo.updates
+        await("curve with the marker") { karoo.updates > drawn }
         shot("B42-h10-ride-curve")
 
         // without the curve nothing is drawn as long as nothing changes; the clock runs by itself
