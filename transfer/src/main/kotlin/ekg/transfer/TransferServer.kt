@@ -127,9 +127,9 @@ class TransferServer(
     private fun close(reason: TransferEvent.Reason) {
         if (!closed.compareAndSet(false, true)) return
         listener.close()
-        timers.shutdownNow()
         connections.forEach(::abort)
         acceptor.join(200) // it holds the port until it has noticed, and the next server wants the same one
+        timers.shutdownNow() // interrupts this very thread if the time is over, so nothing may wait after it
         onEvent(TransferEvent.Closed(reason))
     }
 
