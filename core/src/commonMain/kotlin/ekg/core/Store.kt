@@ -46,7 +46,7 @@ class RecordingStore(private val dir: PlatformFile) {
                 c.closeReason == CloseReason.RECOVERED -> RecordingState.RECOVERED
                 else -> RecordingState.COMPLETE
             }
-            RecordingSummary(id, c.startEpochMs, end.toDouble() / rate, c.gapSamples.toDouble() / rate,
+            RecordingSummary(id, c.startEpochMs, c.seconds(end), c.gapSamples.toDouble() / rate,
                 c.markers.size, state, exported, f.sizeBytes, strap) to c
         } catch (e: JournalException) {
             RecordingSummary(id, f.modifiedMs, 0.0, 0.0, 0, RecordingState.UNREADABLE, exported, f.sizeBytes, strap) to null

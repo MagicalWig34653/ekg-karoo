@@ -12,7 +12,10 @@ enum class CloseReason(val code: Int) {
 
 enum class JournalStatus { COMPLETE, OPEN, DAMAGED }
 
-data class Marker(val sampleIndex: Long, val source: MarkerSource)
+/** [atMs] is the moment of the tap on the clock of the recording; -1 in files of version 1. */
+data class Marker(val sampleIndex: Long, val source: MarkerSource, val atMs: Long = -1)
+/** The clock of the recording said [atMs] when the value before [sampleIndex] was measured. */
+data class ClockPoint(val sampleIndex: Long, val atMs: Long)
 data class GapInfo(val afterIndex: Long, val nextIndex: Long)
 class SampleBlock(val firstIndex: Long, val values: ShortArray)
 
@@ -25,14 +28,19 @@ class JournalException(msg: String) : Exception(msg)
  *   Typ 1  : Werte  = erster Index i64 | je Wert i16 (µV)
  *   Typ 2  : Marker = Index i64 | Quelle u8
  *   Typ 255: Ende   = Grund u8
+ * Version 2 comes from the Karoo (version 1 is what this core writes, both are read):
+ *   type 2  : marker = index i64 | source u8 | time i64 (ms since the start)
+ *   type 3  : clock  = index i64 | time i64 (ms since the start): the strap is up to 2 % off its nominal rate
  * Lücken sind kein eigener Block, sondern ein Indexsprung zwischen zwei Werte-Blöcken.
  */
 object JournalFormat {
     val MAGIC = byteArrayOf('E'.code.toByte(), 'K'.code.toByte(), 'G'.code.toByte(), 'J'.code.toByte())
     const val VERSION = 1
+    const val NEWEST_READABLE = 2
     const val HEADER_SIZE = 19
     const val T_SAMPLES = 1
     const val T_MARKER = 2
+    const val T_CLOCK = 3
     const val T_END = 255
     const val MAX_PAYLOAD = 1 shl 24
 
@@ -120,11 +128,36 @@ class JournalContents(
     /** Länge des heilen Anfangs (Kopf + gültige Blöcke bis zum Ende-Block oder bis vor die erste kaputte Stelle). */
     val validBytes: Long,
     val fileBytes: Long,
+    val clock: List<ClockPoint> = emptyList(),
 ) {
     val gapSamples: Long get() = gaps.sumOf { it.nextIndex - it.afterIndex }
 
     /** Länge in Abtastwerten einschließlich der Lücken. */
     val sampleCount: Int get() = samples.maxOfOrNull { it.firstIndex + it.values.size }?.toInt() ?: 0
+
+    /** Time of a place in the recording, in µs on its clock: the same clock the field of the Karoo shows during the ride. */
+    fun micros(index: Long): Long {
+        val found = clock.binarySearch { it.sampleIndex.compareTo(index) }
+        val i = if (found >= 0) found else -found - 2
+        val a = clock.getOrNull(i)
+        val b = clock.getOrNull(i + 1)
+        return when {
+            a != null && b != null -> {
+                val span = b.sampleIndex - a.sampleIndex
+                a.atMs * 1000 + ((index - a.sampleIndex) * (b.atMs - a.atMs) * 1000 + span / 2) / span
+            }
+            a != null -> a.atMs * 1000 + nominal(index - a.sampleIndex)
+            b != null -> maxOf(0, b.atMs * 1000 - nominal(b.sampleIndex - index))
+            else -> nominal(index)
+        }
+    }
+
+    private fun nominal(count: Long) = (count * 1_000_000 + sampleRateHz / 2) / sampleRateHz
+
+    fun seconds(index: Long): Double = micros(index) / 1e6
+
+    /** Time of a marker, the same as on the Karoo right after the tap. */
+    fun micros(m: Marker): Long = if (m.atMs >= 0) m.atMs * 1000 else micros(m.sampleIndex)
 
     /** Ausschnitt zum Anzeigen: [count] Werte ab [from], fehlende als [MISSING]. */
     fun window(from: Int, count: Int): ShortArray {
@@ -147,7 +180,7 @@ object JournalReader {
         if (b.size < JournalFormat.HEADER_SIZE) throw JournalException("Kopf unvollständig")
         if (!b.copyOfRange(0, 4).contentEquals(JournalFormat.MAGIC)) throw JournalException("keine EKG-Journal-Datei")
         val version = b[4].toInt()
-        if (version != JournalFormat.VERSION) throw JournalException("Version $version unbekannt")
+        if (version !in 1..JournalFormat.NEWEST_READABLE) throw JournalException("Version $version unbekannt")
         val rate = b.shortAt(5).toInt() and 0xFFFF
         val start = b.longAt(7)
         if (b.intAt(15) != JournalFormat.crc(b, 0, JournalFormat.HEADER_SIZE - 4)) throw JournalException("Kopf beschädigt")
@@ -155,6 +188,7 @@ object JournalReader {
         val samples = ArrayList<SampleBlock>()
         val markers = ArrayList<Marker>()
         val gaps = ArrayList<GapInfo>()
+        val clock = ArrayList<ClockPoint>()
         var pos = JournalFormat.HEADER_SIZE
         var reason: CloseReason? = null
         var status = JournalStatus.OPEN
@@ -163,7 +197,7 @@ object JournalReader {
             if (b.size - pos < 5) break // abgeschnitten
             val type = b[pos].toInt() and 0xFF
             val len = b.intAt(pos + 1)
-            if (len < 0 || len > JournalFormat.MAX_PAYLOAD || type !in listOf(1, 2, 255)) { status = JournalStatus.DAMAGED; break }
+            if (len < 0 || len > JournalFormat.MAX_PAYLOAD || type !in listOf(1, 2, 3, 255)) { status = JournalStatus.DAMAGED; break }
             val end = pos + 5 + len + 4
             if (end > b.size) break // abgeschnitten
             if (b.intAt(end - 4) != JournalFormat.crc(b, pos, 5 + len)) { status = JournalStatus.DAMAGED; break }
@@ -177,21 +211,26 @@ object JournalReader {
                     samples += SampleBlock(first, vals)
                 }
                 JournalFormat.T_MARKER -> {
-                    val src = if (len == 9) MarkerSource.of(b[pos + 5 + 8].toInt()) else null
+                    val src = if (len == 9 || len == 17) MarkerSource.of(b[pos + 5 + 8].toInt()) else null
                     if (src == null) { status = JournalStatus.DAMAGED; break }
-                    markers += Marker(b.longAt(pos + 5), src)
+                    markers += Marker(b.longAt(pos + 5), src, if (len == 17) b.longAt(pos + 14) else -1)
+                }
+                JournalFormat.T_CLOCK -> {
+                    // an index twice would divide by zero later
+                    if (len != 16 || clock.isNotEmpty() && b.longAt(pos + 5) <= clock.last().sampleIndex) { status = JournalStatus.DAMAGED; break }
+                    clock += ClockPoint(b.longAt(pos + 5), b.longAt(pos + 13))
                 }
                 else -> {
                     reason = CloseReason.of(b[pos + 5].toInt()) ?: run { status = JournalStatus.DAMAGED; null }
                     if (reason == null) break
                     pos = end
                     status = JournalStatus.COMPLETE
-                    return JournalContents(rate, start, samples, markers, gaps, reason, status, pos.toLong(), b.size.toLong())
+                    return JournalContents(rate, start, samples, markers, gaps, reason, status, pos.toLong(), b.size.toLong(), clock)
                 }
             }
             pos = end
         }
-        return JournalContents(rate, start, samples, markers, gaps, null, status, pos.toLong(), b.size.toLong())
+        return JournalContents(rate, start, samples, markers, gaps, null, status, pos.toLong(), b.size.toLong(), clock)
     }
 }
 

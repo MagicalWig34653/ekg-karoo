@@ -1,5 +1,6 @@
 package ekg.core
 
+import kotlin.math.abs
 import kotlin.time.Clock
 
 class ExportException(msg: String, cause: Throwable? = null) : Exception(msg, cause)
@@ -19,6 +20,9 @@ fun MarkerSource.label() = when (this) {
  * EDF+: Eine Datei kennt keine echten Lücken (EDF+C). Fehlende Werte stehen als Digitalwert −32768 und sind
  * zusätzlich als Anmerkung „Luecke“ mit Beginn und Dauer eingetragen; ein echter Messwert −32768 wird zu −32767.
  * Die CSV enthält dagegen nur echte Werte (Lücke = Indexsprung). Zeiten in UTC.
+ *
+ * All times follow the clock of the recording, not the nominal 130 Hz. EDF knows only one rate per file, so there a data record
+ * lasts as long as 130 values took on average; at less than half a second over the whole recording it stays at one second.
  */
 object Exporter {
     private val MONTHS = listOf("JAN", "FEB", "MAR", "APR", "MAY", "JUN", "JUL", "AUG", "SEP", "OCT", "NOV", "DEC")
@@ -58,8 +62,8 @@ object Exporter {
         try {
             outDir.makeDirs()
             tmps[0].writeAll(edf(c, rate, records, digital, gaps))
-            tmps[1].writeAll(csv(c, rate).encodeToByteArray())
-            tmps[2].writeAll(events(c, rate, gaps).encodeToByteArray())
+            tmps[1].writeAll(csv(c).encodeToByteArray())
+            tmps[2].writeAll(events(c, gaps).encodeToByteArray())
             val sums = (0..2).joinToString("") { "${sha256Hex(tmps[it].readAll())}  ${names[it]}\n" }
             tmps[3].writeAll(sums.encodeToByteArray())
             for (i in 0..3) {
@@ -75,25 +79,22 @@ object Exporter {
         return ExportResult(finals[0], finals[1], finals[2], finals[3])
     }
 
-    /** `index / rate` in Sekunden mit sechs Nachkommastellen, kaufmännisch gerundet, immer mit Punkt. */
-    private fun t6(index: Long, rate: Int): String {
-        val micro = (index * 2_000_000 + rate) / (2L * rate)
-        return "${micro / 1_000_000}.${(micro % 1_000_000).toString().padStart(6, '0')}"
-    }
+    /** Seconds with six decimals, always with a point. */
+    private fun t6(micros: Long): String = "${micros / 1_000_000}.${(micros % 1_000_000).toString().padStart(6, '0')}"
 
-    private fun csv(c: JournalContents, rate: Int) = buildString {
+    private fun csv(c: JournalContents) = buildString {
         append("index,t_s,uv\n")
         for (b in c.samples) b.values.forEachIndexed { i, v ->
             val idx = b.firstIndex + i
-            append(idx).append(',').append(t6(idx, rate)).append(',').append(v.toInt()).append('\n')
+            append(idx).append(',').append(t6(c.micros(idx))).append(',').append(v.toInt()).append('\n')
         }
     }
 
-    private fun events(c: JournalContents, rate: Int, gaps: List<GapInfo>): String {
+    private fun events(c: JournalContents, gaps: List<GapInfo>): String {
         class Ev(val idx: Long, val line: String)
         val evs = ArrayList<Ev>()
-        c.markers.forEach { evs += Ev(it.sampleIndex, "marker,${it.sampleIndex},${t6(it.sampleIndex, rate)},,${it.source.label()}") }
-        gaps.forEach { evs += Ev(it.afterIndex, "luecke,${it.afterIndex},${t6(it.afterIndex, rate)},${t6(it.nextIndex - it.afterIndex, rate)},fehlende Werte") }
+        c.markers.forEach { evs += Ev(it.sampleIndex, "marker,${it.sampleIndex},${t6(c.micros(it))},,${it.source.label()}") }
+        gaps.forEach { evs += Ev(it.afterIndex, "luecke,${it.afterIndex},${t6(c.micros(it.afterIndex))},${t6(c.micros(it.nextIndex) - c.micros(it.afterIndex))},fehlende Werte") }
         return "art,index,t_s,dauer_s,detail\n" + evs.sortedBy { it.idx }.joinToString("") { it.line + "\n" }
     }
 
@@ -102,20 +103,25 @@ object Exporter {
         return (s + " ".repeat(n - s.length)).encodeToByteArray()
     }
 
-    /** Zeitstempel-Anmerkung (TAL); Zeiten in Abtastwerten. */
-    private fun tal(onset: Long, dur: Long?, rate: Int, text: String): ByteArray {
-        val d = if (dur != null) "\u0015" + t6(dur, rate) else ""
-        return "+${t6(onset, rate)}$d\u0014$text\u0014\u0000".encodeToByteArray()
+    /** Timestamp annotation (TAL); times in µs. */
+    private fun tal(onset: Long, dur: Long?, text: String): ByteArray {
+        val d = if (dur != null) "\u0015" + t6(dur) else ""
+        return "+${t6(onset)}$d\u0014$text\u0014\u0000".encodeToByteArray()
     }
 
     private fun edf(c: JournalContents, rate: Int, records: Int, digital: ShortArray, gaps: List<GapInfo>): ByteArray {
         val start = UtcTime(c.startEpochMs)
         // Anmerkungen je Datensatz
         val perRecord = Array(records) { ArrayList<ByteArray>() }
-        for (r in 0 until records) perRecord[r] += "+$r\u0014\u0014\u0000".encodeToByteArray() // Zeitmarke des Datensatzes
+        val total = c.sampleCount.toLong()
+        val off = c.micros(total) - total * 1_000_000 / rate
+        val recordMicros = if (abs(off) < 500_000) 1_000_000L else c.micros(total) * rate / total
+        fun sec(micros: Long) = t6(micros).removeSuffix(".000000")
+        fun at(idx: Long) = (idx * recordMicros + rate / 2) / rate
+        for (r in 0 until records) perRecord[r] += "+${sec(r * recordMicros)}\u0014\u0014\u0000".encodeToByteArray() // Zeitmarke des Datensatzes
         fun recOf(idx: Long) = minOf(records - 1, (idx / rate).toInt())
-        c.markers.forEach { perRecord[recOf(it.sampleIndex)] += tal(it.sampleIndex, null, rate, "Marker (${it.source.label()})") }
-        gaps.forEach { perRecord[recOf(it.afterIndex)] += tal(it.afterIndex, it.nextIndex - it.afterIndex, rate, "Luecke") }
+        c.markers.forEach { perRecord[recOf(it.sampleIndex)] += tal(at(it.sampleIndex), null, "Marker (${it.source.label()})") }
+        gaps.forEach { perRecord[recOf(it.afterIndex)] += tal(at(it.afterIndex), at(it.nextIndex - it.afterIndex), "Luecke") }
         val annBytes = perRecord.maxOf { l -> l.sumOf { it.size } }
         val annSpr = (annBytes + 1) / 2
 
@@ -131,7 +137,7 @@ object Exporter {
         put(headerSize.toString(), 8)
         put("EDF+C", 44)
         put(records.toString(), 8)
-        put("1", 8)
+        put(sec(recordMicros), 8)
         put(ns.toString(), 4)
         // je Feld alle Signale hintereinander
         put("ECG", 16); put("EDF Annotations", 16)
