@@ -22,8 +22,8 @@ data class RecordingSummary(
     /** The phone that has said last that it has the whole file. */
     val phone: String? = null,
 ) {
-    /** Can leave the Karoo: a closed file never changes again. */
-    val closed: Boolean get() = state == RecordingState.COMPLETE || state == RecordingState.RECOVERED
+    /** Can leave the Karoo: a closed file never changes again. Without a single value there is nothing to hand over. */
+    val canLeave: Boolean get() = (state == RecordingState.COMPLETE || state == RecordingState.RECOVERED) && durationSec > 0
 }
 
 class RecordingDetail(val summary: RecordingSummary, val contents: JournalContents?) {
@@ -104,10 +104,12 @@ class RecordingStore(private val dir: File) {
     val count: Int get() = files().size
 
     /** Newest first. */
-    fun list(): List<RecordingSummary> = files().map(::summary).sortedByDescending { it.startEpochMs }
+    fun list(): List<RecordingSummary> = files().mapNotNull { f ->
+        try { summary(f) } catch (e: IOException) { if (f.exists()) throw e else null } // deleted meanwhile
+    }.sortedByDescending { it.startEpochMs }
 
     /** What can leave the Karoo. The running recording belongs into [exclude]. */
-    fun finished(exclude: String? = null): List<RecordingSummary> = list().filter { it.id != exclude && it.closed }
+    fun finished(exclude: String? = null): List<RecordingSummary> = list().filter { it.id != exclude && it.canLeave }
 
     fun markOnPhone(id: String, phone: String) = File(file(id).path + ".phone").writeText("$phone\n")
 

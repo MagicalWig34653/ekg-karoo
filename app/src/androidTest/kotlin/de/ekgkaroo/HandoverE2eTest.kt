@@ -213,6 +213,37 @@ class HandoverE2eTest : ScreenTest() {
         finish(a)
     }
 
+    /** The code is over, and the paired phone comes for something else: the page does not take that for its own. */
+    @Test fun d_timeIsOverAndThePairedPhoneComes() {
+        val now = System.currentTimeMillis()
+        record(now - 3 * day, 60)
+        record(now - day, 600)
+        val (ride, other) = all()
+        val a = start("settings")
+        tap("iPhone koppeln")
+        val qr = code()
+        val phone = TestPhone()
+        phone.open(qr).close()
+        see("steht noch aus"); tap("Fertig")
+        app.transfer.validMs = 2_000
+        tap("Aufzeichnungen"); tap(title(ride)); tap("Ans iPhone übertragen")
+        see("In 5 Minuten hat sich kein iPhone gemeldet")
+        await("open for the paired phone") { app.transfer.port == qr.port }
+        phone.open(qr.address, app.transfer.port!!, qr.fingerprint).use { s ->
+            s.received(other.id, sha(s.get(other.id)))
+            Thread.sleep(1500)
+            assertTrue(nodes("angekommen und geprüft").isEmpty(), "the other one has arrived, not this one")
+            see("Code abgelaufen")
+            // a question that is open stays, whatever arrives meanwhile
+            tap("Zurück"); tap("Aufzeichnung löschen …"); see("nicht ans iPhone übertragen")
+            s.received(ride.id, sha(s.get(ride.id)))
+            Thread.sleep(1500)
+            tap("Abbrechen")
+            see("✓ übertragen")
+        }
+        finish(a)
+    }
+
     @Test fun e_anotherWifiOrNone() {
         val a = start("settings")
         tap("iPhone koppeln")

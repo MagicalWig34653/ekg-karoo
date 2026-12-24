@@ -68,8 +68,8 @@ class Transfer(private val app: App) {
 
     @Volatile var pairing: Pairing? = Pairing.of(app.prefs.pairing)
         private set
-    /** What the page has to know: of the QR code it shows, or of the paired phone. Called on some thread. */
-    @Volatile var onEvent: ((TransferEvent) -> Unit)? = null
+    /** What the page has to know: of the QR code it shows (true), or of the paired phone (false). Called on some thread. */
+    @Volatile var onEvent: ((TransferEvent, Boolean) -> Unit)? = null
     /** On its way to the phone right now. */
     @Volatile var sending: TransferEvent.Progress? = null
         private set
@@ -230,7 +230,7 @@ class Transfer(private val app: App) {
             is TransferEvent.Received, is TransferEvent.Left -> sending = null
             is TransferEvent.Closed -> if (e.reason != TransferEvent.Reason.CLOSED) onTicks { if (shown?.access === access) { hide(); update() } }
         }
-        if (current) onEvent?.invoke(e)
+        if (current) onEvent?.invoke(e, access.kind != null)
     }
 
     /** The pairing is stored before the phone hears that it worked; if the page was left just now, it does not work. */
@@ -262,8 +262,11 @@ class Transfer(private val app: App) {
         private val store get() = app.engine.store
         override fun finished() = store.finished(exclude = app.engine.activeId).map { Recording(it.id, store.file(it.id), it.startEpochMs, it.strap) }
         override fun received(id: String, phoneKey: ByteArray) {
+            val paired = pairing?.phoneKey
+            if (paired.contentEquals(phoneKey)) app.prefs.lastSentMs = System.currentTimeMillis()
+            // the paired phone says it only once: a QR code for the same recording must not take that away
+            else if (paired != null && store.phone(id) == phoneId(paired)) return
             store.markOnPhone(id, phoneId(phoneKey))
-            if (pairing?.phoneKey.contentEquals(phoneKey)) app.prefs.lastSentMs = System.currentTimeMillis()
         }
     }
 

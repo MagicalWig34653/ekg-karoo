@@ -87,8 +87,10 @@ class StoreTest {
         val d = dir()
         make(d, "a", 1_000, 5); make(d, "b", 2_000, 5); make(d, "running", 3_000, 5)
         JournalWriter.create(File(d, "open.journal"), 130, 4_000).appendSamples(0, ShortArray(650))
+        JournalWriter.create(File(d, "empty.journal"), 130, 5_000).close(CloseReason.NORMAL) // the strap was never there
         File(d, "broken.journal").writeBytes(ByteArray(50) { 3 })
         val store = RecordingStore(d)
+        assertEquals(6, store.list().size)
         assertEquals(listOf("b", "a"), store.finished(exclude = "running").map { it.id })
         assertTrue(store.list().all { it.phone == null })
         store.markOnPhone("a", "0a1b")

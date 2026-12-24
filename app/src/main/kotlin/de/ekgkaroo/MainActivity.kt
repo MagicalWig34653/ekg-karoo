@@ -74,7 +74,7 @@ class MainActivity : Activity() {
     private lateinit var search: StrapSearch
     /** Pages with a live signal keep the strap connected. */
     private val looking: () -> Unit = { runOnUiThread { live?.invoke() } }
-    private val transferred: (TransferEvent) -> Unit = { runOnUiThread { if (!isDestroyed) on(it) } }
+    private val transferred: (TransferEvent, Boolean) -> Unit = { e, byCode -> runOnUiThread { if (!isDestroyed) on(e, byCode) } }
 
     private val ticker = object : Runnable {
         override fun run() {
@@ -167,18 +167,18 @@ class MainActivity : Activity() {
     }
 
     /** Something happened between the Karoo and the iPhone. */
-    private fun on(e: TransferEvent) {
+    private fun on(e: TransferEvent, byCode: Boolean) {
         val h = handover
         if (e is TransferEvent.Unpaired && screen == "pair") return open("settings")
         if (e is TransferEvent.Received || e is TransferEvent.Unpaired) load()
-        if (h != null) h.on(e) else live?.invoke()
+        if (h != null) h.on(e, byCode) else live?.invoke()
     }
 
     private fun stayOnCurve() { curveUntil = System.currentTimeMillis() + CURVE_PAGE_MS }
 
     /** Builds the page anew: the content scrolls, the three tabs stay below. */
     private fun show() {
-        dialog?.dismiss(); dialog = null
+        dialog.also { dialog = null }?.dismiss()
         // the same page again: stay where the reader is
         val y = if (shown == screen) scroller?.scrollY ?: 0 else 0
         shown = screen
@@ -219,7 +219,7 @@ class MainActivity : Activity() {
     }
 
     /** What the paired iPhone does not have yet; null = not read yet. */
-    private fun pending() = recordings?.filter { it.closed && it.id != engine.activeId && !app.transfer.onPhone(it.phone) }
+    private fun pending() = recordings?.filter { it.canLeave && it.id != engine.activeId && !app.transfer.onPhone(it.phone) }
 
     private fun tabs() = LinearLayout(this).apply {
         setPadding(dp(5), dp(4), dp(5), dp(4))
@@ -263,7 +263,8 @@ class MainActivity : Activity() {
         thread {
             Thread.sleep(app.delayMs)
             val all = engine.store.list()
-            runOnUiThread { recordings = all; if (screen in WITH_LIST && !isFinishing) show() }
+            // an open question stays where it is, the page follows when it is answered
+            runOnUiThread { recordings = all; if (screen in WITH_LIST && !isFinishing && dialog == null) show() }
         }
     }
 
@@ -320,7 +321,7 @@ class MainActivity : Activity() {
             }
             val (status, color) = status(s)
             text(status, 12f, color, top = 2)
-            if (s.closed && s.id != engine.activeId) phone = text("", 12f, top = 2)
+            if (s.canLeave && s.id != engine.activeId) phone = text("", 12f, top = 2)
         }
         addView(card, gap(context, 9))
         return phone
@@ -407,14 +408,14 @@ class MainActivity : Activity() {
         if (!finished) text("Export und Löschen gehen, sobald die Aufzeichnung beendet ist.", 12f, R.color.muted, top = 8)
         else if (readable) {
             key("Exportieren (EDF+ und CSV)") { export(s) }
-            if (s.closed) key("Ans iPhone übertragen", Key.SECOND) { open("send") }
+            if (s.canLeave) key("Ans iPhone übertragen", Key.SECOND) { open("send") }
         }
         else if (c != null) text("Vom Gurt kam kein Signal an, es gibt nichts zu exportieren.", 13f, top = 8)
 
         val (status, color) = status(s)
         text(status, 13f, color, bold = true, top = 10)
         sheet {
-            if (finished && s.closed) {
+            if (finished && s.canLeave) {
                 val phone = pair("iPhone", "")
                 live = { phone.phone(s.id, runCatching { engine.store.phone(s.id) }.getOrNull(), short = true) }
                 live?.invoke()
@@ -499,6 +500,7 @@ class MainActivity : Activity() {
         box.key("Abbrechen", Key.SECOND, top = 12) { d.dismiss() }
         box.key(yes, Key.ALERT) { d.dismiss(); act() }
         d.window?.setBackgroundDrawableResource(android.R.color.transparent)
+        d.setOnDismissListener { if (dialog === d) { dialog = null; if (!isFinishing) show() } }
         d.show()
         dialog = d
     }
@@ -731,7 +733,7 @@ class MainActivity : Activity() {
                 text("● Aufzeichnung läuft", 13f, R.color.rec, bold = true, top = 4)
                 text("Übertragen wird erst danach, damit nichts die Aufzeichnung stört.", 12f)
             } else if (paired != null && !pending.isNullOrEmpty())
-                text("Kommt, sobald EKG am iPhone offen ist und dort „Neue von selbst holen“ an ist.", 12f, R.color.muted, top = 2)
+                text("Kommt, sobald EKG am iPhone offen ist und dort „Neue von selbst holen“ an ist. Was du dort gelöscht hast, kommt nicht noch einmal.", 12f, R.color.muted, top = 2)
             if (paired == null) key("iPhone koppeln") { open("pair") }
             else key("Kopplung aufheben …", Key.SECOND) {
                 ask("Kopplung aufheben?", "Kopplung aufheben", {

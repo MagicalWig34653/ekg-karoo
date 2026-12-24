@@ -92,7 +92,10 @@ class Handover(private val app: App, val id: String?, private val changed: (Bool
         if (step == Step.SENDING && SystemClock.elapsedRealtime() - heardMs > if (hungUp) BACK_MS else SILENT_MS) broken()
     }
 
-    fun on(e: TransferEvent) {
+    /** [byCode]: from the phone that has used the QR code, not from the paired one that comes by itself. */
+    fun on(e: TransferEvent, byCode: Boolean) {
+        // once paired here, the phone goes on without the code
+        if (!byCode && (id != null || step != Step.SENDING && step != Step.DONE)) return
         heardMs = SystemClock.elapsedRealtime()
         when (e) {
             is TransferEvent.Connected -> { hungUp = false; if (step != Step.DONE) go(Step.SENDING) }

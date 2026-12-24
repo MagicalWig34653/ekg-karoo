@@ -159,6 +159,13 @@ class TransferE2eTest {
         }
         assertEquals(2, onPhone().size)
 
+        // somebody else gets one of them by QR code: the paired phone still has it, and says so only once
+        val given = app.transfer.pairing?.sinceMs
+        TestPhone().open(code { app.transfer.showOne(first, it) }).use { it.received(first, sha(it.get(first))) }
+        hideCode()
+        assertEquals(2, onPhone().size)
+        assertEquals(given, app.transfer.pairing?.sinceMs)
+
         // another phone takes its place
         val next = TestPhone(name = "Neues iPhone")
         val again = code(app.transfer::showPairing)

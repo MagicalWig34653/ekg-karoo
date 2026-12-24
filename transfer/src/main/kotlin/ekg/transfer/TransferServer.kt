@@ -193,7 +193,7 @@ class TransferServer(
             try {
                 when (request.optString("op")) {
                     "list" -> out.reply(JSONObject().put("recordings", JSONArray(visible().map(::describe))))
-                    "get" -> send(find(request), request.optLong("offset", -1), out)
+                    "get" -> send(find(request), request.optLong("offset", -1), out, socket.sendBufferSize) // some systems take twice of what they are told
                     "received" -> {
                         val r = find(request)
                         if (request.optString("sha256") != sha256(r.file)) throw No("changed")
@@ -255,7 +255,7 @@ class TransferServer(
     private fun describe(r: Recording) = JSONObject().put("id", r.id).put("size", r.file.length()).put("sha256", sha256(r.file))
         .put("start", r.startEpochMs).put("source", r.source)
 
-    private fun send(r: Recording, offset: Long, out: OutputStream) {
+    private fun send(r: Recording, offset: Long, out: OutputStream, onItsWay: Int) {
         val size = r.file.length()
         if (offset !in 0..size) throw No("range")
         val sha256 = sha256(r.file)
@@ -272,7 +272,7 @@ class TransferServer(
                 if (n < 0) throw IOException("the file got shorter")
                 out.write(buffer, 0, n)
                 at += n
-                val there = maxOf(offset, at - ON_ITS_WAY)
+                val there = maxOf(offset, at - onItsWay)
                 if (there * 100 / size != percent) { percent = there * 100 / size; onEvent(TransferEvent.Progress(r.id, there, size)) }
             }
         }
