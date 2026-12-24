@@ -354,8 +354,13 @@ class TransferTest {
         val first = serve(Access.paired(phone))
         val second = serve(Access.paired(phone), port = first.port)
         assertTrue(second.port != first.port)
-        first.close()
-        assertEquals(first.port, serve(Access.paired(phone), port = first.port).port)
+        // over and over: the thread that accepts may hold the old one for a moment
+        var last = first
+        repeat(200) {
+            last.close()
+            last = serve(Access.paired(phone), port = first.port)
+            assertEquals(first.port, last.port, "round $it")
+        }
     }
 
     @Test fun `the text fits a QR code of 37 by 37`() {
