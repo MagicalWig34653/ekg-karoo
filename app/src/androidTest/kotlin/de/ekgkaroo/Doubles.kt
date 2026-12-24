@@ -50,7 +50,11 @@ class ReplayedH10(private val app: App) : H10Radio {
         strapNs += missed * 1_000_000
     }
 
-    override fun open(): Boolean {
+    /** How the radio was asked to connect, in order: true = low power. */
+    val opens = java.util.concurrent.CopyOnWriteArrayList<Boolean>()
+
+    override fun open(lowPower: Boolean): Boolean {
+        opens += lowPower
         if (!present) return false
         closed = false
         app.ticks.postDelayed({
@@ -65,6 +69,9 @@ class ReplayedH10(private val app: App) : H10Radio {
     }
 
     override fun close() { sending = false; closed = true; app.ticks.removeCallbacks(packet) }
+
+    /** The strap is in range again (ends [loseLink] early). */
+    fun back() = app.ticks.post { present = true }
 
     /** Out of range for a while; the values of that time are gone, like with the real strap. */
     fun loseLink(ms: Long) = app.ticks.post {

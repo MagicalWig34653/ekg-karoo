@@ -82,7 +82,7 @@ class EngineTest {
         assertEquals("REC läuft weiter", f.title)
         assertEquals("Kein Signal vom Gurt, schon 12 s.", f.headline)
         assertNull(f.contact)
-        assertTrue(f.detail!!.contains("Versuch "), f.detail)
+        assertTrue(f.detail!!.contains("Neu verbinden"), f.detail)
         assertEquals("1 (läuft, 12 s)", f.gapText)
     }
 
@@ -303,6 +303,50 @@ class EngineTest {
         dir.delete(); e.run(20)
         assertNull(e.activeId)
         assertFalse(e.waiting)
+    }
+
+    private var chosen = true
+    private fun engineWithChoice() = EkgEngine(dir, { now }, { settings }, { SimulatedStrap(EcgSimulator(7), outages) },
+        { free }, { if (chosen) "Polar H10" else "Beispieldaten" }, strapChosen = { chosen })
+
+    @Test fun `without a chosen strap the ride records nothing and the field says why`() {
+        chosen = false
+        val e = engineWithChoice()
+        e.rideState(Ride.RECORDING); e.run(20)
+        assertNull(e.activeId)
+        assertFalse(e.waiting)
+        assertEquals(emptyList(), e.store.list())
+        val f = e.field()
+        assertEquals(FieldKind.OFF, f.kind)
+        assertEquals("Kein Gurt gewählt", f.headline)
+        assertEquals("Gurt in der App wählen, sonst Beispieldaten.", f.detail)
+    }
+
+    @Test fun `sample data is recorded only when started by hand`() {
+        chosen = false
+        val e = engineWithChoice()
+        e.startManual(); e.run(12)
+        assertNotNull(e.activeId)
+    }
+
+    @Test fun `a strap chosen during the ride starts the recording with it`() {
+        chosen = false
+        val e = engineWithChoice()
+        e.rideState(Ride.RECORDING); e.run(5)
+        chosen = true
+        e.applySettings(); e.run(12)
+        assertNotNull(e.activeId)
+        e.rideState(Ride.IDLE)
+        assertEquals("Polar H10", e.store.list().single().strap)
+    }
+
+    @Test fun `further attempts to reconnect do not draw the field again`() {
+        outages = listOf(20_000L..400_000L)
+        val e = engine()
+        e.rideState(Ride.RECORDING); e.run(205) // missing for a good three minutes
+        val first = e.field().withoutClocks()
+        e.run(45) // three more attempts, still the same minute
+        assertEquals(first, e.field().withoutClocks())
     }
 
     @Test fun `a strip without width is empty`() {

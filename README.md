@@ -17,7 +17,10 @@ Alle Bilder zeigen Beispieldaten.
 
 ## Was sie kann
 
-- **Aufzeichnen mit der Fahrt**: beginnt und endet von selbst, auf Wunsch auch von Hand. Auto-Pause hält nie an.
+- **Aufzeichnen mit der Fahrt**: beginnt und endet von selbst, sobald ein Gurt gewählt ist, auf Wunsch auch von Hand.
+  Auto-Pause hält nie an.
+- **Sparsam ohne Gurt**: Bleibt der Gurt länger als zwei Minuten weg, wartet die App im Sparbetrieb auf ihn. Ist
+  zusätzlich die Fahrt 30 Minuten lang pausiert, ruht die Suche ganz; beim Weiterfahren geht es von selbst weiter.
 - **Alle 5 Sekunden gesichert**: Nach einem Absturz fehlen höchstens die letzten Sekunden.
 - **Marker** über das Feld, die Rundentaste oder eine Controller-Taste.
 - **Ehrliche Lücken**: Fällt der Gurt aus, bleibt der Streifen leer. Es wird nichts erfunden und nichts geglättet.
@@ -40,8 +43,8 @@ einer neuen Version bei GitHub (abschaltbar); dabei wird nichts über dich oder 
 Die SHA-256-Summe jeder Datei steht in `SHA256SUMS` beim Release. Neue Versionen meldet die App in der Liste und in den
 Einstellungen.
 
-**Ohne Gurt ausprobieren:** Auf der Seite „Gurt“ gibt es zwei nachgespielte Signale. Was damit aufgezeichnet wird, trägt
-überall den Stempel **BEISPIELDATEN**.
+**Ohne Gurt ausprobieren:** Auf der Seite „Gurt“ gibt es zwei nachgespielte Signale. Aufgezeichnet werden sie nur mit „Starten“ und
+tragen überall den Stempel **BEISPIELDATEN**.
 
 ## Dateien holen
 
