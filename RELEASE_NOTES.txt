@@ -1,4 +1,4 @@
-Neues Aussehen „Schreibstreifen“: Papier, Tinte und Marker wie auf einem EKG-Schreiber.
-Aufzeichnungen lassen sich am Karoo durchblättern: Streifen ziehen, Übersicht, Marker anspringen.
-Das Feld wird nur noch neu gezeichnet, wenn sich etwas ändert. Die laufende Kurve im großen Feld ist einschaltbar.
-Polar H10: Verbinden, Neuverbinden und Lücken-Erkennung nach der Polar-Doku überarbeitet.
+Marker sitzen genau an der Stelle, an der du getippt hast, und haben im Feld, in der Aufzeichnung und im Export dieselbe Zeit.
+Dauer und Zeiten stimmen auch bei langen Fahrten mit der Uhr überein, wenn der Gurt etwas schneller oder langsamer misst.
+Beim Export siehst du, wie weit er ist.
+Frühere Aufzeichnungen bleiben erhalten und lesbar.

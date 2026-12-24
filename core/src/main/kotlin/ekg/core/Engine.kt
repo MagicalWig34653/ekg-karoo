@@ -82,7 +82,6 @@ class EkgEngine(
     private val recentMarkers = ArrayDeque<Pair<Long, Int>>()
     private var savedSeen = 0L
     private var savedAt = 0L
-    private var lastMarkerAt = -1.0
     private var storageDismissed = false
     /** When the last start failed for lack of storage, otherwise -1. */
     private var failedAt = -1L
@@ -107,7 +106,7 @@ class EkgEngine(
         val s = settings()
         session = RecordingSession(dir, clock, sampleRateHz, s.startMode, s.stopOnManualPause)
         newPipeline()
-        savedSeen = 0; lastMarkerAt = -1.0; storageDismissed = false
+        savedSeen = 0; storageDismissed = false
     }
 
     private fun newPipeline() {
@@ -139,11 +138,12 @@ class EkgEngine(
 
     private fun last(count: Int): ShortArray = recent.copyOfRange(recent.size - count.coerceIn(0, recentCount), recent.size)
 
-    /** The last [count] values with the markers set in that time. */
+    /** The last [count] values with the markers set in that time; a marker whose value is still on its way is at the end. */
     @Synchronized fun recentStrip(count: Int): Strip {
         val samples = last(count)
         val from = recentEnd - samples.size
-        return Strip(samples, recentMarkers.filter { it.first in from..recentEnd }.map { (at, number) -> (at - from).toInt() to number })
+        return Strip(samples, recentMarkers.filter { recentEnd >= 0 && it.first >= from }
+            .map { (at, number) -> (minOf(at, recentEnd) - from).toInt() to number })
     }
 
     /** Changed settings or another strap apply at once, unless a recording is running. */
@@ -189,12 +189,9 @@ class EkgEngine(
     @Synchronized fun dismissStorage() { storageDismissed = true }
 
     @Synchronized fun marker(source: MarkerSource): Boolean {
-        val ok = session.marker(source)
-        if (ok) {
-            lastMarkerAt = elapsed()
-            if (recentEnd >= 0) recentMarkers.addLast(recentEnd to session.stats().markerCount)
-        }
-        return ok
+        if (!session.marker(source)) return false
+        session.lastMarker?.let { recentMarkers.addLast(it.sampleIndex to session.stats().markerCount) }
+        return true
     }
 
     @Synchronized fun tick() {
@@ -240,7 +237,7 @@ class EkgEngine(
             else -> "keine"
         }
         val markerText = "${stats.markerCount} Marker" +
-            if (lastMarkerAt >= 0) " · letzter bei ${Format.short(lastMarkerAt)}" else ""
+            (session.lastMarker?.let { " · letzter bei ${Format.short(it.atMs / 1000.0)}" } ?: "")
         val st = storage.status()
         val warning = when {
             stats.writeError -> "Speichern scheitert gerade. Werte bleiben im Arbeitsspeicher."

@@ -132,4 +132,18 @@ class JournalTest {
         assertEquals(JournalStatus.COMPLETE, c.status)
         assertEquals(20, c.samples.sumOf { it.values.size })
     }
+
+    @Test fun `files of version 1 without clock and marker time stay readable`() {
+        val f = File.createTempFile("ekgj", ".journal").also { it.deleteOnExit() }
+        val old = JournalFormat.header(130, 1_000L).also { it[4] = 1 }
+        java.nio.ByteBuffer.wrap(old).putInt(JournalFormat.HEADER_SIZE - 4, JournalFormat.crc(old, 0, JournalFormat.HEADER_SIZE - 4))
+        val values = java.nio.ByteBuffer.allocate(8 + 2 * 1300).putLong(0)
+        val marker = java.nio.ByteBuffer.allocate(9).putLong(650).put(MarkerSource.FIELD_TAP.code.toByte())
+        f.writeBytes(old + JournalFormat.block(JournalFormat.T_SAMPLES, values.array()) +
+            JournalFormat.block(JournalFormat.T_MARKER, marker.array()) + JournalFormat.block(JournalFormat.T_END, byteArrayOf(0)))
+        val c = JournalReader.read(f)
+        assertEquals(JournalStatus.COMPLETE, c.status)
+        assertEquals(5.0, c.seconds(c.markers.single()))
+        assertEquals(10.0, c.seconds(c.sampleCount.toLong()))
+    }
 }

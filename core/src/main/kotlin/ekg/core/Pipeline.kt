@@ -2,7 +2,8 @@ package ekg.core
 
 class StrapDisconnected(msg: String = "strap disconnected") : Exception(msg)
 
-class Packet(val firstIndex: Long, val values: ShortArray)
+/** [atMs] is when it arrived, that is when its last value was measured, in ms since the start of the recording. */
+class Packet(val firstIndex: Long, val values: ShortArray, val atMs: Long)
 
 /**
  * Exchangeable strap: [H10Strap] or the simulator. Indices count samples from `originMs` of [read] (start of the recording).
@@ -34,7 +35,7 @@ class SimulatedStrap(private val sim: SampleSource, private val outagesMs: List<
         if (from > sim.position) sim.skip((from - sim.position).toInt())
         val target = idx(rel)
         if (target <= from) return emptyList()
-        return listOf(Packet(from, sim.next((target - from).toInt())))
+        return listOf(Packet(from, sim.next((target - from).toInt()), rel))
     }
 }
 
@@ -82,7 +83,7 @@ class StrapPipeline(
             val origin = if (session.state == SessionState.IDLE) createdAt else session.startEpochMs
             for (p in adapter.read(now, origin)) {
                 contact.feed(p.values)
-                if (recording) session.feed(p.firstIndex, p.values)
+                if (recording) session.feed(p.firstIndex, p.values, p.atMs)
                 onPacket(p)
             }
         } catch (e: StrapDisconnected) {

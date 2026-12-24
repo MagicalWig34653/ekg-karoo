@@ -43,6 +43,25 @@ Einstellungen.
 **Ohne Gurt ausprobieren:** Auf der Seite „Gurt“ gibt es zwei nachgespielte Signale. Was damit aufgezeichnet wird, trägt
 überall den Stempel **BEISPIELDATEN**.
 
+## Dateien holen
+
+Exportierte Aufzeichnungen liegen auf dem Karoo in `Documents/EKG`. Karoo entsperren und per USB-C an den Rechner stecken:
+
+- **Windows und Linux**: den Ordner `Documents/EKG` im Dateimanager kopieren. Erscheint der Karoo dort nicht, geht es wie
+  am Mac.
+- **Mac**: Der Finder zeigt Android-Geräte nicht an. Mit eingeschaltetem USB-Debugging holt `adb pull /sdcard/Documents/EKG`
+  den Ordner.
+
+| Datei | Inhalt |
+|---|---|
+| `.edf` | EDF+ für EKG-Programme, Marker und Lücken als Anmerkungen |
+| `.csv` | jeder gemessene Wert: laufende Nummer, Sekunden seit dem Start, Mikrovolt |
+| `.ereignisse.csv` | Marker und Lücken |
+| `.sha256` | Prüfsummen der drei Dateien |
+
+Alle Zeiten folgen der Uhr der Aufzeichnung, auch wenn der Gurt etwas schneller oder langsamer misst als die 130 Werte pro
+Sekunde, die er angibt.
+
 ## Selbst bauen
 
 Gebraucht werden JDK 25, das Android-SDK (Plattform 35) und eine GitHub-Anmeldung mit dem Recht `read:packages`, denn
@@ -57,7 +76,7 @@ tools/e2e.sh                  # die ganze App im Emulator, hell und dunkel
 ```
 
 `core` ist reines Kotlin ohne Android, `app` die Karoo-Erweiterung. Bei jedem Pull Request laufen alle Tests auf GitHub. Ein
-Versions-Tag (`v0.4`) testet, baut und signiert die APK und veröffentlicht sie als Release.
+Versions-Tag (`v0.5`) testet, baut und signiert die APK und veröffentlicht sie als Release.
 
 ## In English
 

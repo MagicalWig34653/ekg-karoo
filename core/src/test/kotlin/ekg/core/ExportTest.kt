@@ -177,7 +177,35 @@ class ExportTest {
     }
 
     @Test fun `times in the CSV are rounded like String format`() {
-        for (i in 0L..20_000L) assertEquals(String.format(java.util.Locale.ROOT, "%.6f", i / 130.0), Exporter.t6(i, 130))
-        assertEquals("86400.000000", Exporter.t6(86_400L * 130, 130))
+        val c = JournalContents(130, 0, emptyList(), emptyList(), emptyList(), null, JournalStatus.COMPLETE, 0, 0)
+        for (i in 0L..20_000L) assertEquals(String.format(java.util.Locale.ROOT, "%.6f", i / 130.0), Exporter.t6(c.micros(i)))
+        assertEquals("86400.000000", Exporter.t6(c.micros(86_400L * 130)))
+    }
+
+    @Test fun `the export tells how far it is, each percent once`() {
+        val f = journal { r -> repeat(400) { r.feed(it * 650L, ShortArray(650)) } }
+        val heard = ArrayList<Int>()
+        Exporter.export(f, dir(), "x") { heard += it }
+        assertEquals(heard.distinct().sorted(), heard)
+        assertTrue(heard.size in 50..100 && heard.first() < 10 && heard.last() == 99, "$heard")
+    }
+
+    @Test fun `a slow strap stretches the time in all files alike`() {
+        // 127.4 values per second: 7644 values are 60 s, not 58.8 s
+        val data = EcgSimulator(seed = 3).next(7644)
+        val f = journal { r ->
+            data.toList().chunked(98).forEachIndexed { i, v -> r.feed(i * 98L, v.toShortArray(), Math.round((i + 1) * 98 / 0.1274)) }
+            r.marker(MarkerSource.FIELD_TAP, 60_000)
+        }
+        val res = Exporter.export(f, dir(), "slow")
+        val edf = Edf(res.edf.readBytes())
+        assertEquals(1.020408, edf.recDuration)
+        assertEquals(130, edf.spr[0])
+        assertEquals(7644 / 130.0 * 1.020408, edf.annotations().single { it.third.startsWith("Marker") }.first, 0.001)
+        assertEquals(59.992, res.csv.readLines().last().split(',')[1].toDouble(), 0.001)
+        assertEquals("marker,7644,60.000000,,Feldtaste", res.events.readLines().single { it.startsWith("marker") })
+        // every record says when it starts; without this EDF+ readers call the file broken
+        val starts = String(res.edf.readBytes(), Charsets.ISO_8859_1)
+        for (n in listOf("+0\u0014\u0014", "+1.020408\u0014\u0014", "+59.183664\u0014\u0014")) assertTrue(n in starts, n)
     }
 }

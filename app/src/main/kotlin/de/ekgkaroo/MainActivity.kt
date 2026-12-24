@@ -4,6 +4,9 @@ import android.app.Activity
 import android.app.AlertDialog
 import android.app.Dialog
 import android.content.Intent
+import android.content.res.ColorStateList
+import android.graphics.drawable.ColorDrawable
+import android.graphics.drawable.InsetDrawable
 import android.net.Uri
 import android.os.Bundle
 import android.os.Environment
@@ -16,6 +19,7 @@ import android.view.Gravity
 import android.view.View
 import android.widget.ImageView
 import android.widget.LinearLayout
+import android.widget.ProgressBar
 import android.widget.ScrollView
 import android.widget.TextView
 import ekg.core.ContactState
@@ -231,6 +235,7 @@ class MainActivity : Activity() {
             if (app.demo) text("Noch ist kein Gurt gewählt: Bis dahin werden Beispieldaten aufgezeichnet.", color = R.color.warn, top = 4)
             key("Gurt wählen") { open("strap") }
         }
+        if (all == null) repeat(minOf(3, engine.store.count)) { blank() }
         for (s in all.orEmpty()) torn(s)
         text(NOT_MEDICAL, 11f, R.color.muted, top = 12)
     }
@@ -253,6 +258,19 @@ class MainActivity : Activity() {
             val (status, color) = status(s)
             text(status, 12f, color, top = 2)
         }
+        addView(card, gap(context, 9))
+    }
+
+    /** The place of a recording whose file is still being read: the same strip, nothing written on it yet. */
+    private fun LinearLayout.blank() {
+        fun LinearLayout.bar(width: Int, size: Float, top: Int = 0) = addView(label(context, "", size).apply {
+            background = InsetDrawable(ColorDrawable(getColor(R.color.line)), 0, dp(3), 0, dp(3))
+        }, LinearLayout.LayoutParams(dp(width), -2).apply { topMargin = dp(top) })
+        val card = TornStrip(context)
+        card.isClickable = false
+        card.column { setPadding(dp(8), dp(6), dp(12), dp(3)); bar(104, 14f) }
+        card.addView(StripView(context, small = true), LinearLayout.LayoutParams(-1, dp(40)))
+        card.column { setPadding(dp(8), dp(3), dp(12), dp(7)); bar(56, 12f); bar(150, 12f, top = 2) }
         addView(card, gap(context, 9))
     }
 
@@ -334,8 +352,8 @@ class MainActivity : Activity() {
             from = to.coerceIn(0, maxOf(0, c.sampleCount - count))
             sheet.show(c.strip(from, minOf(count, c.sampleCount)), from)
             overview.show(from, count)
-            val a = from / RATE.toDouble()
-            where.text = "${Format.short(a)} – ${Format.short(minOf(a + count / RATE, c.sampleCount / RATE.toDouble()))} von ${Format.short(c.sampleCount / RATE.toDouble())}"
+            fun time(at: Int) = Format.short(c.seconds(minOf(at, c.sampleCount).toLong()))
+            where.text = "${time(from)} – ${time(from + count)} von ${time(c.sampleCount)}"
             scale.text = "${sheet.scaleLabel()} · ungefiltert"
         }
         row(4) {
@@ -348,15 +366,15 @@ class MainActivity : Activity() {
         addView(overview, LinearLayout.LayoutParams(-1, dp(34)).apply { topMargin = dp(8) })
         keys(key(context, "‹ Zurück", Key.SECOND) { go(from - count) }, key(context, "Weiter ›", Key.SECOND) { go(from + count) })
         sheet.onPull { go(from + it) }
-        sheet.post { go((c.markers.firstOrNull()?.sampleIndex?.toInt() ?: 0) - count / 2) }
+        sheet.post { go((c.markers.firstOrNull()?.let(c::place) ?: 0) - count / 2) }
 
         val shown = 4
         fun LinearLayout.marks(all: Boolean) {
             removeAllViews()
             val list = if (all) c.markers else c.markers.take(shown)
             list.forEachIndexed { i, m ->
-                pair("Marker ${i + 1}", "${Format.short(m.sampleIndex / RATE.toDouble())} ›", labelColor = R.color.pen) {
-                    go(m.sampleIndex.toInt() - count / 2)
+                pair("Marker ${i + 1}", "${Format.short(c.seconds(m))} ›", labelColor = R.color.pen) {
+                    go(c.place(m) - count / 2)
                     scroller?.scrollTo(0, 0)
                 }
             }
@@ -395,14 +413,26 @@ class MainActivity : Activity() {
             .format(Instant.ofEpochMilli(s.startEpochMs)) + if (s.strap == "Polar H10") "_H10" else "_Beispiel"
         val out = File(Environment.getExternalStoragePublicDirectory(Environment.DIRECTORY_DOCUMENTS), "EKG")
         screen = "exporting"
+        lateinit var done: TextView
+        lateinit var bar: ProgressBar
         page {
             heading("Export läuft …")
-            sheet { text("EDF+, CSV und Prüfsumme werden geschrieben. Bitte die App offen lassen.") }
+            sheet {
+                done = text("0 % fertig", 19f, bold = true)
+                bar = ProgressBar(context, null, android.R.attr.progressBarStyleHorizontal).apply {
+                    progressTintList = ColorStateList.valueOf(getColor(R.color.pen))
+                    progressBackgroundTintList = ColorStateList.valueOf(getColor(R.color.ink))
+                }
+                addView(bar, LinearLayout.LayoutParams(-1, dp(16)))
+                text("EDF+, CSV und Prüfsumme werden geschrieben. Bitte die App offen lassen.", top = 4)
+            }
         }
         thread {
             val result = runCatching {
-                Thread.sleep(app.delayMs)
-                Exporter.export(File(app.recordings, "${s.id}.journal"), out, name)
+                Exporter.export(File(app.recordings, "${s.id}.journal"), out, name) { percent ->
+                    Thread.sleep(app.delayMs / 100)
+                    runOnUiThread { done.text = "$percent % fertig"; bar.progress = percent }
+                }
             }
             result.exceptionOrNull()?.let { Log.w("EKG", "Export failed", it) }
             runOnUiThread { if (screen == "exporting") result.fold(::exported, ::exportFailed) }
@@ -428,7 +458,10 @@ class MainActivity : Activity() {
                     text(Format.bytes(f.length()), 11f, R.color.muted)
                 }
             }
-            sheet { text("Nächster Schritt: Karoo per USB-C an den Rechner stecken, Ordner „EKG“ kopieren.") }
+            sheet {
+                text("Nächster Schritt: Karoo per USB-C an den Rechner stecken, Ordner „EKG“ kopieren.")
+                text("Ein Mac zeigt den Karoo nicht von selbst an. Wie es dort geht, steht auf github.com/MagicalWig34653/ekg-karoo unter „Dateien holen“.", 12f, R.color.muted, top = 4)
+            }
             key("Fertig", top = 12) { open("list") }
         }
     }

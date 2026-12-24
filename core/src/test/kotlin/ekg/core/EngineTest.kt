@@ -248,6 +248,15 @@ class EngineTest {
         assertEquals(listOf(2 * 130 to 2), e.recentStrip(6 * 130).markers)
     }
 
+    @Test fun `a marker between two packets is on the live strip at once`() {
+        val e = engine()
+        e.rideState(Ride.RECORDING); e.run(20)
+        now += 300; e.marker(MarkerSource.FIELD_TAP)
+        assertEquals(listOf(6 * 130 to 1), e.recentStrip(6 * 130).markers)
+        now += 200; e.tick()
+        assertEquals(listOf(6 * 130 - 26 to 1), e.recentStrip(6 * 130).markers)
+    }
+
     @Test fun `a steady ride needs no new drawing`() {
         val e = engine()
         e.rideState(Ride.RECORDING); e.run(20)
