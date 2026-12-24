@@ -108,12 +108,12 @@ class TransferServer(
     private val waiting = ConcurrentHashMap.newKeySet<SSLSocket>()
     private val timers = ScheduledThreadPoolExecutor(1) { r -> Thread(r, "ekg-transfer-timer").apply { isDaemon = true } }
     private var signedIn: SSLSocket? = null
+    private val acceptor = thread(name = "ekg-transfer", isDaemon = true) { accept() }
 
     init {
         access.remainingMs()?.let { left ->
             timers.schedule({ if (access.remainingMs() != null) close(TransferEvent.Reason.EXPIRED) }, left, TimeUnit.MILLISECONDS)
         }
-        thread(name = "ekg-transfer", isDaemon = true) { accept() }
     }
 
     private fun bind(preferred: Int): SSLServerSocket {
@@ -129,6 +129,7 @@ class TransferServer(
         listener.close()
         timers.shutdownNow()
         connections.forEach(::abort)
+        acceptor.join(200) // it holds the port until it has noticed, and the next server wants the same one
         onEvent(TransferEvent.Closed(reason))
     }
 
