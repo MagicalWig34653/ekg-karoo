@@ -7,8 +7,11 @@
     <uses-permission android:name="android.permission.BLUETOOTH_CONNECT" />
     <uses-permission android:name="android.permission.WAKE_LOCK" />
 
-    <!-- only for the update check: reads the manifest.json of the latest release, sends nothing -->
+    <!-- the update check, which only reads the manifest.json of the latest release, and handing recordings to the
+         iPhone in the same Wi-Fi (Transfer.kt); the rest is to find the own address there and to be found by Bonjour -->
     <uses-permission android:name="android.permission.INTERNET" />
+    <uses-permission android:name="android.permission.ACCESS_NETWORK_STATE" />
+    <uses-permission android:name="android.permission.CHANGE_WIFI_MULTICAST_STATE" />
 
     <!-- allowBackup=false: health data never leaves the device through a backup -->
     <application

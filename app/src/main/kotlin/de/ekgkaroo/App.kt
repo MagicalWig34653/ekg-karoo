@@ -56,6 +56,14 @@ class Prefs(context: Context) {
     var strapAddress: String?
         get() = p.getString("strap", null)
         set(v) { p.edit().putString("strap", v).apply() }
+    /** The paired iPhone ([Pairing]); no secret, the key of the Karoo is in the Keystore. */
+    var pairing: String?
+        get() = p.getString("pairing", null)
+        set(v) { p.edit().putString("pairing", v).commit() }
+    /** When the paired iPhone last got a recording; 0 = none yet. */
+    var lastSentMs: Long
+        get() = p.getLong("lastSent", 0)
+        set(v) { p.edit().putLong("lastSent", v).apply() }
 }
 
 const val MITBIH = "mitbih"
@@ -92,6 +100,7 @@ class App : Application() {
     @Volatile var h10At: (String) -> H10Strap = { H10Adapter(this, it, ticks, ::now).strap }
 
     val updates by lazy { Updates(this) }
+    val transfer by lazy { Transfer(this) }
     /** The one clockwork: engine, Bluetooth and field updates all run here. */
     val ticks = Handler(HandlerThread("ekg-tick").apply { start() }.looper)
     private val viewers = CopyOnWriteArraySet<() -> Unit>()
@@ -162,6 +171,7 @@ class App : Application() {
     private val tick = object : Runnable {
         override fun run() {
             engine.tick()
+            transfer.update() // a recording that has begun ends every transfer
             val recording = engine.activeId != null || engine.waiting
             keepProcessorAwake(recording)
             val watched = viewers.isNotEmpty() && screenOn

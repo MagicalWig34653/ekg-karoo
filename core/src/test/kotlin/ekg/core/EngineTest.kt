@@ -155,6 +155,11 @@ class EngineTest {
         assertEquals("Gestern · 07:52", Format.day(1_798_098_720_000L - 86_400_000, now, ZoneOffset.UTC))
         assertEquals("20.12. · 07:52", Format.day(1_798_098_720_000L - 4 * 86_400_000L, now, ZoneOffset.UTC))
         assertEquals("24.12.2025 · 07:52", Format.day(1_798_098_720_000L - 365 * 86_400_000L, now, ZoneOffset.UTC))
+        assertEquals("0,6 von 1,3 MB", Format.part(573_440, 1_331_200))
+        assertEquals("0 von 97 kB", Format.part(0, 97_400))
+        assertEquals("24.12.2026", Format.date(1_798_098_720_000L, ZoneOffset.UTC))
+        assertEquals("gestern 07:52", Format.moment(1_798_098_720_000L - 86_400_000, now, ZoneOffset.UTC))
+        assertEquals("20.12. 07:52", Format.moment(1_798_098_720_000L - 4 * 86_400_000L, now, ZoneOffset.UTC))
         assertEquals("6.12.2026 · 14:02", Format.dateTime(1_796_565_720_000, ZoneOffset.UTC))
     }
 

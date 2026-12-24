@@ -24,7 +24,7 @@ jobs:
           distribution: temurin
           java-version: 25
           cache: gradle
-      - run: ./gradlew :core:test
+      - run: ./gradlew :core:test :transfer:test
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
 

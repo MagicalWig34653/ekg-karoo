@@ -8,13 +8,10 @@ import android.graphics.Color
 import android.graphics.drawable.AdaptiveIconDrawable
 import android.graphics.Rect
 import android.os.Environment
-import android.os.ParcelFileDescriptor
 import android.view.View
 import android.view.ViewGroup
-import android.view.accessibility.AccessibilityNodeInfo
 import android.widget.TextView
 import androidx.test.ext.junit.runners.AndroidJUnit4
-import androidx.test.platform.app.InstrumentationRegistry
 import ekg.core.EcgSimulator
 import ekg.core.EkgEngine
 import ekg.core.FieldKind
@@ -43,16 +40,9 @@ import kotlin.test.assertTrue
  */
 @RunWith(AndroidJUnit4::class)
 @FixMethodOrder(MethodSorters.NAME_ASCENDING)
-class E2eTest {
-    private val instr = InstrumentationRegistry.getInstrumentation()
-    private val app = instr.targetContext.applicationContext as App
-    private val theme = InstrumentationRegistry.getArguments().getString("theme") ?: "light"
-    private val shots = File(app.getExternalFilesDir(null), "shots").apply { mkdirs() }
+class E2eTest : ScreenTest() {
     private val exportDir = File(Environment.getExternalStoragePublicDirectory(Environment.DIRECTORY_DOCUMENTS), "EKG")
     private val day = 86_400_000L
-
-    private fun shell(cmd: String): String =
-        ParcelFileDescriptor.AutoCloseInputStream(instr.uiAutomation.executeShellCommand(cmd)).use { String(it.readBytes()) }
 
     /** What Android itself says: does the app keep the processor awake? */
     private fun awake() = shell("dumpsys power").lines().any { "PARTIAL_WAKE_LOCK" in it && "ekg:recording" in it }
@@ -76,37 +66,6 @@ class E2eTest {
         app.engine.applySettings()
     }
 
-    private fun shot(name: String) {
-        instr.waitForIdleSync()
-        Thread.sleep(700)
-        val bmp = instr.uiAutomation.takeScreenshot()
-        File(shots, "$name-$theme.png").outputStream().use { bmp.compress(Bitmap.CompressFormat.PNG, 100, it) }
-    }
-
-    private fun await(what: String, ms: Long = 20_000, check: () -> Boolean) {
-        val end = System.currentTimeMillis() + ms
-        while (System.currentTimeMillis() < end) {
-            if (check()) return
-            Thread.sleep(200)
-        }
-        shot("failed-${what.filter { it.isLetterOrDigit() }.take(30)}")
-        throw AssertionError("not reached: $what")
-    }
-
-    private fun nodes(text: String): List<AccessibilityNodeInfo> =
-        instr.uiAutomation.rootInActiveWindow?.findAccessibilityNodeInfosByText(text).orEmpty()
-            .filter { it.text?.contains(text) == true } // the search itself ignores upper and lower case
-
-    private fun see(text: String, ms: Long = 20_000) = await("“$text” on the screen", ms) { nodes(text).isNotEmpty() }
-
-    private fun tap(text: String) {
-        see(text)
-        var n: AccessibilityNodeInfo? = nodes(text).last()
-        while (n != null && !n.isClickable) n = n.parent
-        assertTrue(n != null && n.performAction(AccessibilityNodeInfo.ACTION_CLICK), "“$text” cannot be tapped")
-        instr.waitForIdleSync()
-    }
-
     /** Strips on the page that hang below each other, blank ones too. */
     private fun strips(a: Activity): List<TornStrip> {
         fun find(v: View): List<TornStrip> = when (v) {
@@ -119,34 +78,9 @@ class E2eTest {
 
     private fun stripHeight(a: Activity) = strips(a).first().height
 
-    private fun swipe(x0: Int, y0: Int, x1: Int, y1: Int) { shell("input swipe $x0 $y0 $x1 $y1 300"); instr.waitForIdleSync() }
-
-    private fun scrollDown() = swipe(240, 600, 240, 80)
-
-    private fun start(screen: String): Activity = instr.startActivitySync(
-        Intent(app, MainActivity::class.java).putExtra("screen", screen)
-            .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TASK),
-    )
-
     private fun field(): FieldHostActivity = instr.startActivitySync(
         Intent(app, FieldHostActivity::class.java).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK),
     ) as FieldHostActivity
-
-    private fun finish(a: Activity) = instr.runOnMainSync { a.finish() }
-
-    /** A recording in the past, with a clock set by hand, through the same engine. */
-    private fun record(startMs: Long, seconds: Int, outages: List<LongRange> = emptyList(), markers: Int = 0, end: Boolean = true) {
-        var now = startMs
-        val e = EkgEngine(app.recordings, { now }, { Settings() }, { SimulatedStrap(EcgSimulator(startMs, bpm = 72), outages) },
-            { 1L shl 34 }, { "Beispieldaten" })
-        e.rideState(Ride.RECORDING)
-        for (s in 1..seconds * 2) {
-            now += 500
-            e.tick()
-            if (markers > 0 && s % (seconds * 2 / (markers + 1)) == 0 && s < seconds * 2 - 2) e.marker(MarkerSource.FIELD_TAP)
-        }
-        if (end) e.rideState(Ride.IDLE)
-    }
 
     @Test fun a_firstStartAndStrap() {
         app.prefs.noticeAccepted = false

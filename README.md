@@ -25,13 +25,14 @@ Alle Bilder zeigen Beispieldaten.
 - **Marker** über das Feld, die Rundentaste oder eine Controller-Taste.
 - **Ehrliche Lücken**: Fällt der Gurt aus, bleibt der Streifen leer. Es wird nichts erfunden und nichts geglättet.
 - **Export** als EDF+ und CSV mit Prüfsummen nach `Documents/EKG`.
+- **Ans iPhone übertragen** ohne Kabel, einzeln oder von selbst (siehe unten).
 - **Zeichnet nur, was sich ändert**: Bei dunklem Bildschirm wird nur aufgezeichnet. Die laufende Kurve im großen Feld ist
   ab Werk aus und lässt sich in den Einstellungen einschalten.
 
 Geprüft ist die App im Emulator mit einem nachgespielten H10 (`tools/e2e.sh`).
 
-Die Daten bleiben auf dem Karoo, bis du sie selbst exportierst oder löschst. Ins Netz geht die App nur für die Frage nach
-einer neuen Version bei GitHub (abschaltbar); dabei wird nichts über dich oder dein EKG gesendet.
+Die Daten bleiben auf dem Karoo, bis du sie selbst exportierst, ans iPhone überträgst oder löschst. Ins Internet geht die App
+nur für die Frage nach einer neuen Version bei GitHub (abschaltbar); dabei wird nichts über dich oder dein EKG gesendet.
 
 ## Installieren
 
@@ -45,6 +46,19 @@ Einstellungen.
 
 **Ohne Gurt ausprobieren:** Auf der Seite „Gurt“ gibt es zwei nachgespielte Signale. Aufgezeichnet werden sie nur mit „Starten“ und
 tragen überall den Stempel **BEISPIELDATEN**.
+
+## Ans iPhone übertragen
+
+Gegenstück ist [EKG für iPhone](https://github.com/MagicalWig34653/ekg-ios), noch in der Testphase. Beide Geräte müssen im selben
+WLAN sein, unterwegs reicht der Persönliche Hotspot des iPhones.
+
+- **Alle, von selbst:** einmal unter „Einstellungen“ auf „iPhone koppeln“ tippen und den QR-Code am iPhone scannen. Danach holt das
+  iPhone neue Aufzeichnungen, sobald beide Apps offen sind.
+- **Nur eine:** die Aufzeichnung öffnen, auf „Ans iPhone übertragen“ tippen und den QR-Code scannen. Er gilt fünf Minuten und nur für
+  diese eine.
+
+Übertragen wird verschlüsselt (TLS 1.3) und direkt von Gerät zu Gerät. Erreichbar ist der Karoo nur, solange EKG dort offen ist und
+nichts aufgezeichnet wird; ohne QR-Code oder Kopplung bekommt niemand etwas. Auf dem Karoo bleibt jede Aufzeichnung, bis du sie löschst.
 
 ## Dateien holen
 
@@ -73,12 +87,13 @@ Gebraucht werden JDK 25, das Android-SDK (Plattform 35) und eine GitHub-Anmeldun
 
 ```
 ./gradlew :core:test          # Kern: Aufzeichnung, Rettung, H10-Protokoll, Export
+./gradlew :transfer:test      # Übertragen: Protokoll, Kopplung, Abbrüche, falsche Gegenstellen
 ./gradlew :app:assembleDebug  # App zum Ausprobieren
 tools/avd.sh                  # einmalig: Emulator in der Größe des Karoo 3 anlegen
 tools/e2e.sh                  # die ganze App im Emulator, hell und dunkel
 ```
 
-`core` ist reines Kotlin ohne Android, `app` die Karoo-Erweiterung. Bei jedem Pull Request laufen alle Tests auf GitHub. Ein
+`core` und `transfer` sind reines Kotlin ohne Android, `app` ist die Karoo-Erweiterung. Bei jedem Pull Request laufen alle Tests auf GitHub. Ein
 Versions-Tag (`v0.5`) testet, baut und signiert die APK und veröffentlicht sie als Release.
 
 ## In English
@@ -95,5 +110,6 @@ German, the code is English.
 - Forschungs-EKG in den Beispieldaten: Ausschnitt aus Aufnahme 100 der MIT-BIH Arrhythmia Database (PhysioNet),
   ODC-By 1.0; Quelle und Zitat in [SOURCE.md](core/src/main/resources/ekg/SOURCE.md).
 - [karoo-ext](https://github.com/hammerheadnav/karoo-ext) von SRAM/Hammerhead: Apache-Lizenz 2.0.
+- [ZXing](https://github.com/zxing/zxing) zeichnet den QR-Code: Apache-Lizenz 2.0.
 
 Polar, H10, Hammerhead und Karoo sind Marken ihrer Inhaber. Dieses Projekt gehört nicht zu ihnen.
