@@ -69,7 +69,7 @@ class HandoverE2eTest : ScreenTest() {
         val sheet = instr.uiAutomation.rootInActiveWindow?.findAccessibilityNodeInfosByText("QR-Code für das iPhone")?.firstOrNull() ?: return null
         val at = Rect().also(sheet::getBoundsInScreen).apply { inset(20, 20) }
         val b = instr.uiAutomation.takeScreenshot().copy(Bitmap.Config.ARGB_8888, false)
-        if (!Rect(0, 0, b.width, b.height).contains(at)) return null
+        if (at.isEmpty || !Rect(0, 0, b.width, b.height).contains(at)) return null // the page is still being laid out
         val pixels = IntArray(at.width() * at.height()).also { b.getPixels(it, 0, at.width(), at.left, at.top, at.width(), at.height()) }
         return try {
             val bits = BinaryBitmap(HybridBinarizer(RGBLuminanceSource(at.width(), at.height(), pixels)))
