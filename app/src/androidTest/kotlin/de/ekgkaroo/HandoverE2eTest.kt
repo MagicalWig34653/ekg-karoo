@@ -1,8 +1,10 @@
 package de.ekgkaroo
 
 import android.graphics.Bitmap
+import android.graphics.Rect
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import com.google.zxing.BinaryBitmap
+import com.google.zxing.DecodeHintType
 import com.google.zxing.RGBLuminanceSource
 import com.google.zxing.ReaderException
 import com.google.zxing.common.HybridBinarizer
@@ -59,11 +61,19 @@ class HandoverE2eTest : ScreenTest() {
     private fun bytes(r: RecordingSummary) = File(app.recordings, "${r.id}.journal").readBytes()
     private fun sha(b: ByteArray) = MessageDigest.getInstance("SHA-256").digest(b).joinToString("") { "%02x".format(it) }
 
+    /**
+     * The picture is clean, so the reader is told so (PURE_BARCODE): searching the whole screen, ZXing misses about one code in 200
+     * that a camera reads well. It then wants nothing black around the code, so the round corners stay out.
+     */
     private fun onScreen(): QrCode? {
+        val sheet = instr.uiAutomation.rootInActiveWindow?.findAccessibilityNodeInfosByText("QR-Code für das iPhone")?.firstOrNull() ?: return null
+        val at = Rect().also(sheet::getBoundsInScreen).apply { inset(20, 20) }
         val b = instr.uiAutomation.takeScreenshot().copy(Bitmap.Config.ARGB_8888, false)
-        val pixels = IntArray(b.width * b.height).also { b.getPixels(it, 0, b.width, 0, 0, b.width, b.height) }
+        if (!Rect(0, 0, b.width, b.height).contains(at)) return null
+        val pixels = IntArray(at.width() * at.height()).also { b.getPixels(it, 0, at.width(), at.left, at.top, at.width(), at.height()) }
         return try {
-            readQrCode(QRCodeReader().decode(BinaryBitmap(HybridBinarizer(RGBLuminanceSource(b.width, b.height, pixels)))).text)
+            val bits = BinaryBitmap(HybridBinarizer(RGBLuminanceSource(at.width(), at.height(), pixels)))
+            readQrCode(QRCodeReader().decode(bits, mapOf(DecodeHintType.PURE_BARCODE to true)).text)
         } catch (e: ReaderException) { null }
     }
 
