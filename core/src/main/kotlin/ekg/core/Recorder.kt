@@ -63,12 +63,12 @@ class Recorder(
     }
 
     /**
-     * Writes down what the clock says: at the start, on both sides of a long gap and every five minutes in between. More often
+     * Writes down what the clock says: at the start, on both sides of a radio loss and every five minutes in between. More often
      * would only add the jitter of the radio, and for the same reason a packet that comes late (or early after a late one) is skipped.
      */
     private fun keepTime(firstIndex: Long, count: Int, atMs: Long) {
         val duration = count * 1000L / sampleRateHz
-        if (recordedSamples == 0 || firstIndex - nextIndex >= 10 * sampleRateHz) {
+        if (recordedSamples == 0 || firstIndex - nextIndex >= 2 * sampleRateHz) {
             if (lastAt >= 0) clock(nextIndex, lastAt)
             clock(firstIndex, maxOf(0, atMs - duration))
         } else if (atMs - clockAt >= 5 * 60_000 && atMs - lastAt in duration / 2..duration * 3 / 2) clock(firstIndex + count, atMs)

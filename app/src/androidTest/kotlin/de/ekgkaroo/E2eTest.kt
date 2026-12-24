@@ -102,10 +102,16 @@ class E2eTest {
     }
 
     /** Strips on the page that hang below each other, blank ones too. */
-    private fun strips(a: Activity): Int {
-        fun count(v: View): Int = if (v is TornStrip) 1 else if (v is ViewGroup) (0 until v.childCount).sumOf { count(v.getChildAt(it)) } else 0
-        return count(a.window.decorView)
+    private fun strips(a: Activity): List<TornStrip> {
+        fun find(v: View): List<TornStrip> = when (v) {
+            is TornStrip -> listOf(v)
+            is ViewGroup -> (0 until v.childCount).flatMap { find(v.getChildAt(it)) }
+            else -> emptyList()
+        }
+        return find(a.window.decorView)
     }
+
+    private fun stripHeight(a: Activity) = strips(a).first().height
 
     private fun swipe(x0: Int, y0: Int, x1: Int, y1: Int) { shell("input swipe $x0 $y0 $x1 $y1 300"); instr.waitForIdleSync() }
 
@@ -337,9 +343,11 @@ class E2eTest {
         app.delayMs = 3000
         a = start("list")
         see("werden gelesen"); shot("B21-list-loading")
-        assertEquals(3, strips(a), "one blank strip for each recording")
+        assertEquals(3, strips(a).size, "one blank strip for each recording")
         app.delayMs = 0
+        val blank = stripHeight(a)
         see("3 Aufzeichnungen"); shot("B19-list")
+        assertEquals(blank, stripHeight(a), "nothing jumps when the recordings are there")
         val newest = app.engine.store.list().first()
 
         // the strip: starts at the first marker, turns with the keys and the finger
@@ -511,12 +519,14 @@ class E2eTest {
         assertEquals("Polar H10", s.strap)
         assertEquals(RecordingState.COMPLETE, s.state)
         assertEquals(1, s.markerCount)
-        assertTrue(s.gapSeconds in 6.0..14.0, "gap ${s.gapSeconds} s")
+        assertTrue(s.gapSeconds in 8.0..25.0, "gap ${s.gapSeconds} s") // out of range for 8 s, then up to 8 s until the next attempt
 
         a = start("list")
         see("Polar H10"); shot("B44-h10-list")
         assertEquals(rideClock, s.durationSec, 1.5, "as long as the clock in the field said")
         tap("Polar H10"); see("ungefiltert"); see("Marker 1"); see("$tapped ›"); shot("B45-h10-detail")
+        val c = app.engine.store.detail(s.id).contents!!
+        assertEquals(c.seconds(c.markers.single()), c.seconds(c.markers.single().sampleIndex), 0.7, "the strip around the marker has its time")
         tap("Exportieren"); see("Exportiert"); shot("B46-h10-exported")
         val csv = exportDir.listFiles()!!.single { it.name.endsWith("_H10.csv") }
         val rows = csv.readLines().drop(1)

@@ -265,6 +265,7 @@ class MainActivity : Activity() {
     private fun LinearLayout.blank() {
         fun LinearLayout.bar(width: Int, size: Float, top: Int = 0) = addView(label(context, "", size).apply {
             background = InsetDrawable(ColorDrawable(getColor(R.color.line)), 0, dp(3), 0, dp(3))
+            setPadding(0, 0, 0, 0) // the background brings its insets along; the line must stay as high as one with text
         }, LinearLayout.LayoutParams(dp(width), -2).apply { topMargin = dp(top) })
         val card = TornStrip(context)
         card.isClickable = false
@@ -452,11 +453,9 @@ class MainActivity : Activity() {
             text("✓ 4 Dateien mit Prüfsumme", 13f, R.color.ok, bold = true, top = 2)
             sheet {
                 text("Documents › EKG", 12f, R.color.muted)
-                for (f in listOf(r.edf, r.csv, r.events, r.checksums)) {
-                    // break before the ending, not in the middle of a word
-                    text(f.name.replaceFirst(".", "\u200B."), 13f, bold = true, top = 5)
-                    text(Format.bytes(f.length()), 11f, R.color.muted)
-                }
+                text(r.edf.name.substringBefore('.'), 13f, bold = true, top = 2)
+                // one name, four endings
+                for (f in listOf(r.edf, r.csv, r.events, r.checksums)) text(".${f.name.substringAfter('.')} · ${Format.bytes(f.length())}", 12f, top = 2)
             }
             sheet {
                 text("Nächster Schritt: Karoo per USB-C an den Rechner stecken, Ordner „EKG“ kopieren.")
