@@ -26,12 +26,29 @@ send start; sleep 14; send marker; sleep 6
 $ADB shell am start -W -n $pkg/.MainActivity --es screen list >/dev/null
 see "läuft gerade"; shot smoke-1-recording
 send stop; sleep 1; send stop; sleep 1
+# size, checksum and name of every recording file, to see that not one byte of them is lost
+files=/data/data/$pkg/files/recordings
+before=$($ADB shell "cd $files && for f in *; do echo \$(stat -c %s \$f) \$(sha256sum <\$f | cut -c1-64) \$f; done" | tr -d '\r')
+[ -n "$before" ] || fail "no recording file"
+echo "$before"
 if [ -n "$old" ]; then
   $ADB install -r "$new" | grep -q Success || fail "update"
 fi
 $ADB shell am force-stop $pkg
 $ADB shell am start -W -n $pkg/.MainActivity --es screen list >/dev/null
 see "BEISPIELDATEN"; see "1 Marker"; shot smoke-2-after-restart
+# the app may only have appended (the closing block); what was there before is unchanged
+echo "$before" | while read -r size sum f; do
+  [ "$($ADB shell "head -c $size $files/$f | sha256sum" </dev/null | cut -c1-64)" = "$sum" ] || exit 1
+done || fail "a recording file changed"
+# the launcher's app list with the icon, light and dark
+for night in no yes; do
+  $ADB shell cmd uimode night $night >/dev/null; sleep 3
+  $ADB shell input keyevent KEYCODE_HOME; sleep 3
+  $ADB shell input swipe 240 700 240 100 300
+  see "EKG"; shot "smoke-3-launcher-night-$night"
+done
+$ADB shell cmd uimode night no >/dev/null
 [ "$($ADB shell dumpsys package $pkg | sed -n 's/.*versionName=//p' | head -1 | tr -d '\r')" ] || fail "version"
 $ADB logcat -d -b crash | grep -q "$pkg" && fail "crash in the log"
 echo "SMOKE OK $($ADB shell dumpsys package $pkg | sed -n 's/.*\(versionCode=[0-9]*\).*/\1/p' | head -1)"
