@@ -48,7 +48,7 @@ class H10Adapter(
         if (closing != null || bt == null || !bt.isEnabled) return false
         ready = false
         gatt = guarded {
-            bt.getRemoteDevice(address).connectGatt(context, false, callback,
+            bt.getRemoteDevice(address).connectGatt(context, lowPower, callback,
                 BluetoothDevice.TRANSPORT_LE, BluetoothDevice.PHY_LE_1M_MASK, handler)
         }
         return gatt != null

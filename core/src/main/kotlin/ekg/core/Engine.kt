@@ -68,7 +68,11 @@ class EkgEngine(
     /** False while no real strap is chosen: the ride then records nothing, sample data only starts by hand. */
     private val strapChosen: () -> Boolean = { true },
 ) {
-    private companion object { const val RETRY_MS = 5_000L }
+    private companion object {
+        const val RETRY_MS = 5_000L
+        /** Ride paused and strap missing for this long: the recording rests. */
+        const val REST_AFTER_MS = 30 * 60_000L
+    }
 
     val store = RecordingStore(dir)
     private lateinit var session: RecordingSession
@@ -87,15 +91,20 @@ class EkgEngine(
     private var storageDismissed = false
     /** When the last start failed for lack of storage, otherwise -1. */
     private var failedAt = -1L
+    /** Since when the ride is paused and the strap missing at the same time, otherwise -1. */
+    private var idleSince = -1L
+    private var isResting = false
+    /** The ride began without a chosen strap, so nothing was started. */
+    private var skippedNoStrap = false
 
     /** The ride is on, but the recording could not start yet; [tick] keeps trying. */
     val waiting: Boolean @Synchronized get() = failedAt >= 0 && ride != Ride.IDLE
 
     /** Ride paused and strap gone for a long time: nothing searches and the processor may sleep. The recording stays open. */
-    val resting: Boolean @Synchronized get() = false
+    val resting: Boolean @Synchronized get() = isResting
 
     /** The screen came on: a missing strap is searched at full strength again. */
-    @Synchronized fun searchAgain() {}
+    @Synchronized fun searchAgain() { if (!isResting) pipeline.searchAgain() }
 
     val activeId: String? @Synchronized get() = if (active()) session.id else null
     /** Becomes 1 at most once per recording: the extension then shows the alert of the Karoo. */
@@ -115,6 +124,7 @@ class EkgEngine(
         session = RecordingSession(dir, clock, sampleRateHz, s.startMode, s.stopOnManualPause)
         newPipeline()
         savedSeen = 0; storageDismissed = false
+        idleSince = -1; isResting = false
     }
 
     private fun newPipeline() {
@@ -155,7 +165,25 @@ class EkgEngine(
     }
 
     /** Changed settings or another strap apply at once, unless a recording is running. */
-    @Synchronized fun applySettings() { if (!active()) reset() }
+    @Synchronized fun applySettings() {
+        if (active()) return
+        reset()
+        // the strap was chosen during the ride: record the rest of it
+        if (skippedNoStrap && ride != Ride.IDLE && strapChosen()) { startWithRide(); forwardRide() }
+    }
+
+    private fun startWithRide() {
+        skippedNoStrap = settings().startMode == StartMode.WITH_RIDE && !strapChosen()
+        if (!skippedNoStrap) begin { session.onRideStart() }
+    }
+
+    private fun forwardRide() = when (ride) {
+        Ride.PAUSED_AUTO -> session.onRidePause(manual = false)
+        Ride.PAUSED_MANUAL -> session.onRidePause(manual = true)
+        else -> session.onRideResume()
+    }
+
+    private fun Ride.paused() = this == Ride.PAUSED_AUTO || this == Ride.PAUSED_MANUAL
 
     private fun begin(start: () -> Unit) {
         if (active()) return
@@ -174,14 +202,12 @@ class EkgEngine(
         if (next == Ride.IDLE) {
             if (before != Ride.IDLE && active()) { session.onRideEnd(); finished() }
             failedAt = -1
+            skippedNoStrap = false
             return
         }
-        if (before == Ride.IDLE) begin { session.onRideStart() }
-        when (next) {
-            Ride.PAUSED_AUTO -> session.onRidePause(manual = false)
-            Ride.PAUSED_MANUAL -> session.onRidePause(manual = true)
-            else -> session.onRideResume()
-        }
+        if (before == Ride.IDLE) startWithRide()
+        forwardRide()
+        if (before.paused() && !next.paused()) { idleSince = -1; isResting = false; pipeline.searchAgain() }
     }
 
     /** After the end of a recording. If the last values could not be saved, the file has no end yet. */
@@ -202,8 +228,24 @@ class EkgEngine(
         return true
     }
 
+    /**
+     * Ride paused and strap missing, both for [REST_AFTER_MS]: everything measured goes to storage and the search stops.
+     * The recording stays open; riding on (or anything else that ends one of the two) brings the search back.
+     */
+    private fun restIfForgotten() {
+        val recording = session.state == SessionState.RECORDING || session.state == SessionState.STOP_ARMED
+        if (!recording || !ride.paused() || pipeline.link == LinkState.CONNECTED) { idleSince = -1; isResting = false; return }
+        if (idleSince < 0) idleSince = clock()
+        if (!isResting && clock() - idleSince >= REST_AFTER_MS) {
+            isResting = true
+            session.flush()
+            pipeline.release()
+        }
+    }
+
     @Synchronized fun tick() {
-        pipeline.tick()
+        if (isResting) session.tick() else pipeline.tick()
+        restIfForgotten()
         strapAdapter.batteryPercent?.let { lastBattery = it }
         if (waiting && clock() - failedAt >= RETRY_MS) begin { session.startManual() }
         if (session.state == SessionState.CLOSED) finished() // the 5 minutes for continuing are over
@@ -228,6 +270,10 @@ class EkgEngine(
 
     @Synchronized fun field(): Field {
         val strap = strapName()
+        if (!active() && failedAt < 0 && !strapChosen()) return Field(
+            FieldKind.OFF, "EKG · aus", "Kein Gurt gewählt", detail = "Gurt in der EKG-App wählen.",
+            actions = listOf(FieldAction.START),
+        )
         if (!active()) return Field(
             FieldKind.OFF, "EKG · aus",
             if (failedAt >= 0) "Speichern geht gerade nicht." else if (linked()) "$strap bereit" else "$strap wird gesucht …",
@@ -281,6 +327,10 @@ class EkgEngine(
                 headline = "Wirklich stoppen? Noch ${((session.armedRemainingMs() + 999) / 1000)} s.",
                 detail = "Sonst läuft die Aufzeichnung weiter.",
             )
+            isResting -> base.copy(
+                kind = FieldKind.RESTING, headline = "Gurt fehlt, Suche ruht",
+                detail = "Beim Weiterfahren geht es weiter.", contact = null,
+            )
             session.paused -> base.copy(
                 kind = FieldKind.MANUAL_PAUSE, headline = "Pause von Hand: EKG angehalten",
                 detail = "Läuft weiter, sobald die Fahrt weiterläuft.", contact = null,
@@ -288,8 +338,7 @@ class EkgEngine(
             silent > 0 && pipeline.contact.state() != ContactState.CHECKING -> base.copy(
                 kind = FieldKind.STRAP_LOST, title = "REC läuft weiter",
                 headline = "Kein Signal vom Gurt, schon ${lasting(silent)}.",
-                detail = "Neu verbinden: Versuch ${maxOf(1, pipeline.reconnectAttempts)}. " +
-                    "In dieser Zeit geht EKG verloren, der Gurt speichert nichts.",
+                detail = "Neu verbinden läuft. In dieser Zeit geht EKG verloren, der Gurt speichert nichts.",
                 contact = null,
             )
             pipeline.contact.state() == ContactState.CHECKING -> base.copy(

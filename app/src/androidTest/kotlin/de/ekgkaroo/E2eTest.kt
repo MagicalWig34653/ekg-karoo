@@ -272,6 +272,19 @@ class E2eTest {
             show(it, "B17-field-storage", FieldKind.RUNNING, false)
             show(it, "B17-field-storage-big", FieldKind.RUNNING, true)
         }
+        free = 24_600_000_000L
+        outages = listOf(20_000L..7_200_000L)
+        engine().let {
+            it.rideState(Ride.RECORDING); it.run(40); it.rideState(Ride.PAUSED_MANUAL); it.run(31 * 60)
+            show(it, "B48-field-resting", FieldKind.RESTING, false)
+            show(it, "B48-field-resting-big", FieldKind.RESTING, true)
+        }
+        app.recordings.listFiles()?.forEach { it.delete() }
+        EkgEngine(app.recordings, { now }, { settings }, { SimulatedStrap(EcgSimulator(3), emptyList()) }, { free },
+            { "Beispieldaten" }, strapChosen = { false }).let {
+            show(it, "B50-field-no-strap-both", FieldKind.OFF, false)
+            show(it, "B50-field-no-strap-big", FieldKind.OFF, true)
+        }
         finish(host)
     }
 
@@ -613,7 +626,7 @@ class E2eTest {
         assertNothingClipped(host, "B50-field-no-strap")
         assertTrue(app.engine.activeId == null)
         assertTrue(!awake())
-        val list = start("list"); see("erst mit Gurt"); shot("B51-list-no-strap")
+        val list = start("list"); see("erst, wenn ein Gurt gewählt ist"); shot("B51-list-no-strap")
         finish(list)
         app.rideState(Ride.IDLE)
         karoo.close(); finish(host)

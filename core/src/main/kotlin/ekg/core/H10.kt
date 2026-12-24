@@ -110,6 +110,9 @@ class H10Strap(private val radio: H10Radio) : StrapAdapter {
     private var origin = -1L
     private var startedAt = 0L
     private var opened = false
+    private var openedLowPower = false
+    /** Since when the strap has been searched without a stream, otherwise -1. */
+    private var missingSince = -1L
     private var linked = false
     private var lost = false
     private var lastDataAt = -1L
@@ -124,7 +127,7 @@ class H10Strap(private val radio: H10Radio) : StrapAdapter {
     /** The link is up; subscribing and starting the ECG follow. */
     fun onLinked(nowMs: Long) = synchronized(inbox) { startedAt = nowMs; linked = true; lost = false }
 
-    fun onStreaming() = synchronized(inbox) { streaming = true; lost = false; lastDataAt = -1 }
+    fun onStreaming() = synchronized(inbox) { streaming = true; lost = false; lastDataAt = -1; missingSince = -1 }
 
     /** Message on the control channel: only the strap's answer tells whether the ECG really runs. */
     fun onControl(data: ByteArray) {
@@ -146,25 +149,41 @@ class H10Strap(private val radio: H10Radio) : StrapAdapter {
     fun clockMoved(byMs: Long) = synchronized(inbox) {
         inbox.forEach { it.atMs += byMs }
         startedAt += byMs
+        if (missingSince >= 0) missingSince += byMs
         if (lastDataAt >= 0) lastDataAt += byMs
     }
 
     fun onLost() = synchronized(inbox) { lost = true; streaming = false; linked = false }
 
     /**
-     * Connects in the background; true as soon as values can arrive. Without an answer it starts over: after 10 s, or after
-     * 45 s once the link is up (the first subscription can wait for the pairing dialog).
+     * Connects in the background; true as soon as values can arrive. For [ECO_AFTER_MS] it tries directly and starts over
+     * without an answer after 10 s, or after 45 s once the link is up (the first subscription can wait for the pairing
+     * dialog). A strap that is still missing then is waited for in low power mode, with one request that stays open.
      */
     override fun connect(nowMs: Long): Boolean {
+        val lowPower: Boolean
         synchronized(inbox) {
-            if (streaming) return true
-            if (opened && !lost && nowMs - startedAt < (if (linked) SETUP_MS else ANSWER_MS)) return false
+            if (streaming) { missingSince = -1; return true }
+            if (missingSince < 0) missingSince = nowMs
+            lowPower = nowMs - missingSince >= ECO_AFTER_MS
+            if (opened && !lost) {
+                val patient = if (linked) nowMs - startedAt < SETUP_MS
+                    else lowPower == openedLowPower && (lowPower || nowMs - startedAt < ANSWER_MS)
+                if (patient) return false
+            }
         }
-        close()
+        drop()
         startedAt = nowMs
-        opened = radio.open(false)
+        openedLowPower = lowPower
+        opened = radio.open(lowPower)
         return false
     }
+
+    override fun searchAgain(nowMs: Long) = synchronized(inbox) {
+        if (missingSince >= 0) missingSince = maxOf(missingSince, nowMs - (ECO_AFTER_MS - SEARCH_AGAIN_MS))
+    }
+
+    override fun release() = close()
 
     override fun read(nowMs: Long, originMs: Long): List<Packet> {
         val got = synchronized(inbox) {
@@ -179,12 +198,20 @@ class H10Strap(private val radio: H10Radio) : StrapAdapter {
     }
 
     fun close() {
+        drop()
+        synchronized(inbox) { missingSince = -1 }
+    }
+
+    private fun drop() {
         if (opened) radio.close()
         opened = false
         synchronized(inbox) { streaming = false; linked = false; lost = false; inbox.clear() }
     }
 
     private companion object {
+        /** Short dropouts are searched at full strength; after this the radio listens only now and then. */
+        const val ECO_AFTER_MS = 2 * 60_000L
+        const val SEARCH_AGAIN_MS = 30_000L
         const val ANSWER_MS = 10_000L
         const val SETUP_MS = 45_000L
         /** The H10 sends a packet about every 0.6 s, also with bad contact. */

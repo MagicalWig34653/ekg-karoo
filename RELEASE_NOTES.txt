@@ -1,2 +1,4 @@
-EKG hat ein neues App-Symbol: der Streifen aus Punkten mit der orangen Spitze.
+Fehlt der Gurt, sucht die App nach zwei Minuten sparsamer nach ihm.
+Pausiert die Fahrt und fehlt der Gurt 30 Minuten lang, ruht die Suche; beim Weiterfahren geht alles von selbst weiter.
+Mit der Fahrt wird nur noch mit gewähltem Gurt aufgezeichnet, Beispieldaten nur noch mit „Starten“.
 Frühere Aufzeichnungen und Einstellungen bleiben erhalten.

@@ -70,6 +70,20 @@ class StrapPipeline(
         private set
     private var nextAttemptAt = 0L
 
+    /** See [StrapAdapter.searchAgain]; a missing strap is asked for at the next tick. */
+    fun searchAgain() {
+        adapter.searchAgain(clock())
+        if (link != LinkState.CONNECTED) nextAttemptAt = 0
+    }
+
+    /** See [StrapAdapter.release]. */
+    fun release() {
+        adapter.release()
+        link = LinkState.RECONNECTING
+        reconnectAttempts = 0
+        nextAttemptAt = 0
+    }
+
     fun tick() {
         session.tick()
         val recording = session.state == SessionState.RECORDING || session.state == SessionState.STOP_ARMED

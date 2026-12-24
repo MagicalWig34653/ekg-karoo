@@ -67,7 +67,7 @@ class RestTest {
             val f = e.field()
             assertEquals(FieldKind.RESTING, f.kind)
             assertEquals("Gurt fehlt, Suche ruht", f.headline)
-            assertEquals("Geht beim Weiterfahren von selbst weiter.", f.detail)
+            assertEquals("Beim Weiterfahren geht es weiter.", f.detail)
             assertEquals(listOf(FieldAction.STOP, FieldAction.MARKER), f.actions)
             e.rideState(Ride.IDLE)
             assertFalse(e.resting)
