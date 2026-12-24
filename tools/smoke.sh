@@ -41,10 +41,12 @@ see "BEISPIELDATEN"; see "1 Marker"; shot smoke-2-after-restart
 echo "$before" | while read -r size sum f; do
   [ "$($ADB shell "head -c $size $files/$f | sha256sum" </dev/null | cut -c1-64)" = "$sum" ] || exit 1
 done || fail "a recording file changed"
-# the launcher's app list with the icon, light and dark
+# the launcher's app list with the icon, light and dark. This launcher keeps the icon of the moment of installation, so
+# the APK is installed once more in each theme.
 for night in no yes; do
   $ADB shell cmd uimode night $night >/dev/null; sleep 3
-  $ADB shell input keyevent KEYCODE_HOME; sleep 3
+  $ADB install -r "$new" | grep -q Success || fail "installation in night mode $night"
+  $ADB shell input keyevent KEYCODE_HOME; sleep 5
   $ADB shell input swipe 240 700 240 100 300
   see "EKG"; shot "smoke-3-launcher-night-$night"
 done
