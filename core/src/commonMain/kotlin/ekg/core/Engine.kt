@@ -169,6 +169,8 @@ class EkgEngine(
 
     @JvmSync fun contactState(): ContactState = pipeline.contact.state()
     @JvmSync fun linked(): Boolean = pipeline.link == LinkState.CONNECTED
+    /** Pulse from the strap, only while its values arrive; shown as it is, never rated. */
+    @JvmSync fun pulse(): Int? = if (!linked() || silentSec() > 0) null else strapAdapter.pulseBpm
 
     @JvmSync fun field(): Field {
         val strap = strapName()
