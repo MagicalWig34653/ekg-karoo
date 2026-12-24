@@ -44,8 +44,11 @@ fun phoneId(key: ByteArray): String = MessageDigest.getInstance("SHA-256").diges
 sealed interface TransferEvent {
     /** A phone was let in; [phoneKey] is what a pairing has to keep. The phone hears of it only afterwards, and not at all if this throws. */
     class Connected(val phoneKey: ByteArray, val name: String, val pairedNow: Boolean) : TransferEvent
+    /** The phone has at least the first [sent] bytes; what is still on its way does not count, so it is never quite everything. */
     class Progress(val id: String, val sent: Long, val size: Long) : TransferEvent
     class Received(val id: String) : TransferEvent
+    /** The phone that was let in has hung up or was lost. */
+    object Left : TransferEvent
     /** The phone has ended the pairing. */
     object Unpaired : TransferEvent
     /** Nobody can connect any more. */
@@ -85,6 +88,8 @@ class TransferServer(
         const val MAX_WAITING = 2
         const val MAX_REQUEST = 1024
         const val IDLE_MS = 30_000
+        /** As much may be on its way unread; little, so that the page knows how far the phone really is. */
+        const val ON_ITS_WAY = 64 * 1024
         const val MAX_NAME = 40
         /** How every uncompressed P-256 public key begins (X.509). */
         val P256 = byteArrayOf(0x30, 0x59, 0x30, 0x13, 0x06, 0x07, 0x2a, 0x86.toByte(), 0x48, 0xce.toByte(), 0x3d, 0x02, 0x01, 0x06, 0x08, 0x2a,
@@ -156,6 +161,7 @@ class TransferServer(
                     waiting -= socket
                     runCatching { socket.close() }
                 }
+                if (synchronized(this) { (signedIn === socket).also { if (it) signedIn = null } }) onEvent(TransferEvent.Left)
                 end?.let(::close)
             }
         }
@@ -165,6 +171,7 @@ class TransferServer(
     private fun serve(socket: SSLSocket): TransferEvent.Reason? {
         val hurry = try { timers.schedule({ abort(socket) }, signInMs, TimeUnit.MILLISECONDS) } catch (e: java.util.concurrent.RejectedExecutionException) { return null }
         socket.soTimeout = signInMs.toInt()
+        socket.sendBufferSize = ON_ITS_WAY
         socket.startHandshake()
         val input = DataInputStream(BufferedInputStream(socket.inputStream))
         val out = socket.outputStream
@@ -265,7 +272,8 @@ class TransferServer(
                 if (n < 0) throw IOException("the file got shorter")
                 out.write(buffer, 0, n)
                 at += n
-                if (at * 100 / size != percent) { percent = at * 100 / size; onEvent(TransferEvent.Progress(r.id, at, size)) }
+                val there = maxOf(offset, at - ON_ITS_WAY)
+                if (there * 100 / size != percent) { percent = there * 100 / size; onEvent(TransferEvent.Progress(r.id, there, size)) }
             }
         }
     }

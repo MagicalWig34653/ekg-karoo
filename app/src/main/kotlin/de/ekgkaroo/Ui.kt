@@ -2,6 +2,7 @@ package de.ekgkaroo
 
 import android.annotation.SuppressLint
 import android.content.Context
+import android.content.res.ColorStateList
 import android.content.res.Configuration
 import android.graphics.Bitmap
 import android.graphics.BitmapShader
@@ -15,6 +16,7 @@ import android.view.Gravity
 import android.view.MotionEvent
 import android.view.View
 import android.widget.LinearLayout
+import android.widget.ProgressBar
 import android.widget.Switch
 import android.widget.TextView
 import ekg.core.JournalContents
@@ -61,15 +63,32 @@ fun LinearLayout.row(top: Int = 0, content: LinearLayout.() -> Unit) = LinearLay
     it.content()
 }
 
-/** Line "label … value" with a fine line below. */
-fun LinearLayout.pair(label: String, value: String, color: Int = R.color.ink, last: Boolean = false, labelColor: Int = R.color.muted, onClick: (() -> Unit)? = null) {
+/** Line "label … value" with a fine line below; returns the value. */
+fun LinearLayout.pair(label: String, value: String, color: Int = R.color.ink, last: Boolean = false, labelColor: Int = R.color.muted, onClick: (() -> Unit)? = null): TextView {
+    val right = label(context, value, 13f, color)
     row {
         minimumHeight = context.dp(if (onClick != null) 40 else 30)
         addView(label(context, label, 13f, labelColor, bold = onClick != null), LinearLayout.LayoutParams(0, -2, 1f))
-        addView(label(context, value, 13f, color))
+        addView(right)
         if (onClick != null) { isClickable = true; setOnClickListener { onClick() } }
     }
     if (!last) addView(View(context).apply { setBackgroundColor(context.getColor(R.color.line)) }, LinearLayout.LayoutParams(-1, 1))
+    return right
+}
+
+/** How far something is. */
+fun bar(context: Context, color: Int) = ProgressBar(context, null, android.R.attr.progressBarStyleHorizontal).apply {
+    progressTintList = ColorStateList.valueOf(context.getColor(color))
+    progressBackgroundTintList = ColorStateList.valueOf(context.getColor(R.color.ink))
+}
+
+/** Something went wrong: what ([first]) and what helps. */
+fun LinearLayout.problem(title: String, first: String, vararg more: String) {
+    heading(title)
+    sheet(R.drawable.paper_warn) {
+        text("▲ $first", bold = true)
+        for (line in more) text(line, top = 6)
+    }
 }
 
 /** "BEISPIELDATEN", so nobody takes a sample for their own EKG. */

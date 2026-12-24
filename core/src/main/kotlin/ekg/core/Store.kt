@@ -21,15 +21,18 @@ data class RecordingSummary(
     val preview: Strip? = null,
     /** The phone that has said last that it has the whole file. */
     val phone: String? = null,
-)
+) {
+    /** Can leave the Karoo: a closed file never changes again. */
+    val closed: Boolean get() = state == RecordingState.COMPLETE || state == RecordingState.RECOVERED
+}
 
 class RecordingDetail(val summary: RecordingSummary, val contents: JournalContents?) {
     val gaps: List<GapInfo> get() = contents?.gaps ?: emptyList()
     val markers: List<Marker> get() = contents?.markers ?: emptyList()
 }
 
-/** For the question before deleting: date, duration, exported or not. */
-data class DeletePrompt(val id: String, val startEpochMs: Long, val durationSec: Double, val exported: Boolean)
+/** For the question before deleting: date, duration, and where else it is. */
+data class DeletePrompt(val id: String, val startEpochMs: Long, val durationSec: Double, val exported: Boolean, val phone: String?)
 
 /**
  * List and care of the recordings (`<id>.journal` in one directory).
@@ -58,8 +61,13 @@ class RecordingStore(private val dir: File) {
     private fun withNotes(s: RecordingSummary, f: File) = s.copy(
         exported = Exporter.wasExported(f),
         strap = File(f.path + ".strap").takeIf { it.isFile }?.readText()?.ifBlank { null },
-        phone = File(f.path + ".phone").takeIf { it.isFile }?.readText()?.trim()?.ifEmpty { null },
+        phone = phone(f),
     )
+
+    private fun phone(f: File): String? = File(f.path + ".phone").takeIf { it.isFile }?.readText()?.trim()?.ifEmpty { null }
+
+    /** [RecordingSummary.phone] alone, without reading the recording. */
+    fun phone(id: String): String? = phone(file(id))
 
     private fun read(f: File): Pair<RecordingSummary, JournalContents?> {
         val id = f.name.removeSuffix(".journal")
@@ -98,9 +106,8 @@ class RecordingStore(private val dir: File) {
     /** Newest first. */
     fun list(): List<RecordingSummary> = files().map(::summary).sortedByDescending { it.startEpochMs }
 
-    /** What can leave the Karoo: closed files that never change again. The running recording belongs into [exclude]. */
-    fun finished(exclude: String? = null): List<RecordingSummary> =
-        list().filter { it.id != exclude && (it.state == RecordingState.COMPLETE || it.state == RecordingState.RECOVERED) }
+    /** What can leave the Karoo. The running recording belongs into [exclude]. */
+    fun finished(exclude: String? = null): List<RecordingSummary> = list().filter { it.id != exclude && it.closed }
 
     fun markOnPhone(id: String, phone: String) = File(file(id).path + ".phone").writeText("$phone\n")
 
@@ -123,7 +130,7 @@ class RecordingStore(private val dir: File) {
 
     fun deletePrompt(id: String): DeletePrompt {
         val s = summary(file(id))
-        return DeletePrompt(id, s.startEpochMs, s.durationSec, s.exported)
+        return DeletePrompt(id, s.startEpochMs, s.durationSec, s.exported, s.phone)
     }
 
     fun delete(id: String, confirmed: Boolean) {

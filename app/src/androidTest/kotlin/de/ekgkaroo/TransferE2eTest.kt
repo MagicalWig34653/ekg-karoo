@@ -97,7 +97,7 @@ class TransferE2eTest {
     private fun sha(b: ByteArray) = MessageDigest.getInstance("SHA-256").digest(b).joinToString("") { "%02x".format(it) }
     private fun file(id: String) = File(app.recordings, "$id.journal")
     private fun keys() = KeyStore.getInstance("AndroidKeyStore").run { load(null); aliases().toList() }
-    private fun onPhone() = app.engine.store.list().filter(app.transfer::onPhone).map { it.id }
+    private fun onPhone() = app.engine.store.list().filter { app.transfer.onPhone(it.phone) }.map { it.id }
 
     @Test fun oneRecordingByQrCode() {
         val now = System.currentTimeMillis()
@@ -143,14 +143,14 @@ class TransferE2eTest {
         assertEquals(qr.port, app.transfer.port, "at the same port")
         assertEquals("denied", assertFailsWith<Refused> { TestPhone().open(qr.address, qr.port, qr.fingerprint) }.reason)
 
-        // a ride: nobody gets in, afterwards the new recording is there
+        // a recording: nobody gets in, afterwards the new one is there (sample data only begins by hand)
         val session = connect()
-        app.rideState(Ride.RECORDING)
+        app.act("start")
         await("closed during the recording") { app.transfer.port == null }
         assertTrue(session.hungUp())
         assertFailsWith<IOException> { phone.open(qr.address, qr.port, qr.fingerprint) }
         Thread.sleep(7000)
-        app.rideState(Ride.IDLE)
+        app.rideState(Ride.RECORDING); app.rideState(Ride.IDLE)
         await("open after the recording") { app.transfer.port != null }
         connect().use { s ->
             val ids = s.list().map { it.getString("id") }

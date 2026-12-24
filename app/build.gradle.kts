@@ -25,7 +25,7 @@ dependencies {
     implementation(project(":core"))
     implementation(project(":transfer"))
     implementation("io.hammerhead:karoo-ext:1.1.10")
-    debugImplementation("com.google.zxing:core:3.5.3") // the QR code on the test page (TransferHostActivity)
+    implementation("com.google.zxing:core:3.5.3") // draws the QR code
     androidTestImplementation(testFixtures(project(":transfer")))
     androidTestImplementation("androidx.test:runner:1.6.2")
     androidTestImplementation("androidx.test.ext:junit:1.2.1")

@@ -372,7 +372,34 @@ class TransferTest {
         val (_, qr) = one()
         TestPhone().open(qr).use { it.get(RIDE); it.list() }
         val p = events.filterIsInstance<TransferEvent.Progress>()
-        assertEquals(files[RIDE]!!.length(), p.last().sent)
+        assertEquals(files[RIDE]!!.length(), p.last().size)
+        assertTrue(p.zipWithNext().all { (a, b) -> a.sent < b.sent })
         assertTrue(p.size in 2..101, "not for every packet: ${p.size}")
+    }
+
+    @Test fun `progress never says more than the phone has`() {
+        val (_, qr) = one()
+        TestPhone().open(qr).use { s ->
+            s.get(RIDE, most = 1_000_000)
+            Thread.sleep(1000) // the Karoo writes on until every buffer is full
+            val sent = events.filterIsInstance<TransferEvent.Progress>().last().sent
+            // what the phone's own buffer holds has arrived there
+            assertTrue(sent in 800_000L..1_000_000L + 2 * TestPhone.BUFFER, "$sent")
+        }
+    }
+
+    @Test fun `the page hears when the phone is gone, but not when it is already back`() {
+        val (_, open) = paired()
+        fun gone() = events.count { it is TransferEvent.Left }
+        val first = open()
+        open().use { again ->
+            assertTrue(first.hungUp(), "one phone, one connection")
+            again.list()
+            assertEquals(0, gone())
+        }
+        await("gone") { gone() == 1 }
+        runCatching { TestPhone().open(HOST, servers.last().port, identity.fingerprint) } // a stranger was never there
+        Thread.sleep(300)
+        assertEquals(1, gone())
     }
 }

@@ -4,7 +4,6 @@ import android.app.Activity
 import android.app.AlertDialog
 import android.app.Dialog
 import android.content.Intent
-import android.content.res.ColorStateList
 import android.graphics.drawable.ColorDrawable
 import android.graphics.drawable.InsetDrawable
 import android.net.Uri
@@ -15,6 +14,10 @@ import android.os.Looper
 import android.os.StatFs
 import android.provider.Settings
 import android.util.Log
+import android.text.SpannableStringBuilder
+import android.text.Spanned
+import android.text.style.ForegroundColorSpan
+import android.text.style.TypefaceSpan
 import android.view.Gravity
 import android.view.View
 import android.widget.ImageView
@@ -37,6 +40,7 @@ import ekg.core.RecordingState
 import ekg.core.RecordingSummary
 import ekg.core.StartMode
 import ekg.core.countBeats
+import ekg.transfer.TransferEvent
 import java.io.File
 import java.time.Instant
 import java.time.ZoneId
@@ -48,6 +52,9 @@ private const val NOT_MEDICAL = "Kein Medizinprodukt. Keine Diagnose, kein Ersat
 private const val CURVE_PAGE_MS = 10_000L
 /** Height of a line that has room for the stamp, whether it is there or not. */
 private const val STAMP_LINE = 25
+
+/** These pages say something about the recordings, so they read the list. */
+private val WITH_LIST = setOf("list", "settings", "send", "pair")
 
 /** All pages of the app, built in code: the strap, the recordings, the settings, and the curve during a ride. */
 class MainActivity : Activity() {
@@ -62,13 +69,17 @@ class MainActivity : Activity() {
     private var shown = ""
     private var curveUntil = 0L
     private var recordings: List<RecordingSummary>? = null
+    /** The page with the QR code ("send" for the recording [detailId], "pair"). */
+    private var handover: Handover? = null
     private lateinit var search: StrapSearch
     /** Pages with a live signal keep the strap connected. */
     private val looking: () -> Unit = { runOnUiThread { live?.invoke() } }
+    private val transferred: (TransferEvent) -> Unit = { runOnUiThread { if (!isDestroyed) on(it) } }
 
     private val ticker = object : Runnable {
         override fun run() {
-            if (screen == "curve") live?.invoke()
+            handover?.tick()
+            if (screen == "curve" || handover != null) live?.invoke()
             handler.postDelayed(this, 500)
         }
     }
@@ -78,6 +89,7 @@ class MainActivity : Activity() {
         search = StrapSearch(this, app) { if (screen == "strap") show() }
         screen = state?.getString("screen") ?: intent.getStringExtra("screen") ?: "list"
         detailId = state?.getString("detail")
+        handover = handover(screen)
         if (screen == "curve") stayOnCurve()
     }
 
@@ -94,11 +106,14 @@ class MainActivity : Activity() {
 
     override fun onStart() {
         super.onStart()
-        app.transfer.appOpen(true)
+        app.transfer.onEvent = transferred
+        app.transfer.appOpen(this, true)
+        handover?.returned()
     }
 
     override fun onStop() {
-        app.transfer.appOpen(false)
+        if (app.transfer.onEvent === transferred) app.transfer.onEvent = null // or the page that has come instead
+        app.transfer.appOpen(this, false)
         super.onStop()
     }
 
@@ -106,7 +121,7 @@ class MainActivity : Activity() {
         super.onResume()
         app.updates.onChange = { runOnUiThread { if (screen == "list" || screen == "settings") show() } }
         app.updates.check()
-        if (screen == "list") load()
+        if (screen in WITH_LIST) load()
         show()
         handler.post(ticker)
     }
@@ -125,17 +140,38 @@ class MainActivity : Activity() {
             "detail", "exported" -> open("list")
             "export_error" -> open("detail")
             "contact" -> open("strap")
-            "licenses" -> open("settings")
+            "licenses", "pair" -> open("settings")
+            "send" -> open("detail")
             else -> @Suppress("DEPRECATION") super.onBackPressed()
         }
     }
 
     private fun open(next: String) {
         search.leave()
+        handover?.leave()
         screen = next
+        handover = handover(next)
         if (next == "curve") stayOnCurve()
-        if (next == "list") load()
+        if (next in WITH_LIST) load()
         show()
+        handover?.ask()
+    }
+
+    private fun handover(screen: String): Handover? {
+        val changed = { new: Boolean -> if (new) show() else live?.invoke(); if (new && handover?.step == Handover.Step.DONE) load() }
+        return when (screen) {
+            "send" -> detailId?.let { Handover(app, it, changed) }
+            "pair" -> Handover(app, null, changed)
+            else -> null
+        }
+    }
+
+    /** Something happened between the Karoo and the iPhone. */
+    private fun on(e: TransferEvent) {
+        val h = handover
+        if (e is TransferEvent.Unpaired && screen == "pair") return open("settings")
+        if (e is TransferEvent.Received || e is TransferEvent.Unpaired) load()
+        if (h != null) h.on(e) else live?.invoke()
     }
 
     private fun stayOnCurve() { curveUntil = System.currentTimeMillis() + CURVE_PAGE_MS }
@@ -156,9 +192,10 @@ class MainActivity : Activity() {
             "contact" -> page.contact()
             "settings" -> page.settings()
             "licenses" -> page.licenses()
+            "send", "pair" -> handover?.let { page.handover(it) } ?: page.list()
             else -> page.list() // also "exported" after a restart, when the result is gone
         }
-        frame(page, tabs = app.prefs.noticeAccepted)
+        frame(page, tabs = app.prefs.noticeAccepted && handover == null)
         scroller?.post { scroller?.scrollTo(0, y) }
         live?.invoke()
     }
@@ -174,6 +211,15 @@ class MainActivity : Activity() {
         }
         setContentView(root)
     }
+
+    private fun LinearLayout.handover(h: Handover) {
+        keepScreenOn = h.needsScreen
+        live = handoverPage(h, { id -> recordings?.firstOrNull { it.id == id } }, pending()?.size ?: 0,
+            back = { open(if (h.id == null) "settings" else "detail") }, done = { open(if (h.id == null) "settings" else "list") })
+    }
+
+    /** What the paired iPhone does not have yet; null = not read yet. */
+    private fun pending() = recordings?.filter { it.closed && it.id != engine.activeId && !app.transfer.onPhone(it.phone) }
 
     private fun tabs() = LinearLayout(this).apply {
         setPadding(dp(5), dp(4), dp(5), dp(4))
@@ -205,7 +251,7 @@ class MainActivity : Activity() {
         sheet {
             text("Diese App zeichnet das EKG deines Brustgurts auf. Sie stellt keine Diagnose und ersetzt keine ärztliche Untersuchung.")
             text("Bei Beschwerden (Brustschmerz, Atemnot, Schwindel, Herzstolpern) Fahrt abbrechen und zum Arzt, im Notfall 112.", bold = true, top = 8)
-            text("Die Daten bleiben auf diesem Gerät, bis du sie selbst exportierst oder löschst.", top = 8)
+            text("Die Daten bleiben auf diesem Gerät, bis du sie selbst exportierst, ans iPhone überträgst oder löschst.", top = 8)
         }
         key("Verstanden", top = 12) { app.prefs.noticeAccepted = true; open("strap") }
     }
@@ -217,7 +263,7 @@ class MainActivity : Activity() {
         thread {
             Thread.sleep(app.delayMs)
             val all = engine.store.list()
-            runOnUiThread { recordings = all; if (screen == "list" && !isFinishing) show() }
+            runOnUiThread { recordings = all; if (screen in WITH_LIST && !isFinishing) show() }
         }
     }
 
@@ -228,7 +274,7 @@ class MainActivity : Activity() {
         when {
             all == null -> text("Aufzeichnungen werden gelesen …", 12f, R.color.muted)
             all.isEmpty() -> text("$free frei", 12f, R.color.muted)
-            else -> text("${if (all.size == 1) "1 Aufzeichnung" else "${all.size} Aufzeichnungen"} · " +
+            else -> text("${howMany(all.size)} · " +
                 "${Format.bytes(all.sumOf { it.sizeBytes })} belegt · " + "$free frei".replace(' ', '\u00a0'), 12f, R.color.muted)
         }
         app.updates.available?.let { r ->
@@ -249,11 +295,14 @@ class MainActivity : Activity() {
             key("Gurt wählen") { open("strap") }
         }
         if (all == null) repeat(minOf(3, engine.store.count)) { blank() }
-        for (s in all.orEmpty()) torn(s)
+        val lines = all.orEmpty().associateWith { torn(it) }
+        live = { for ((s, line) in lines) line?.phone(s.id, s.phone); keepScreenOn = app.transfer.sending != null }
         text(NOT_MEDICAL, 11f, R.color.muted, top = 12)
     }
 
-    private fun LinearLayout.torn(s: RecordingSummary) {
+    /** Returns the line about the iPhone, null = this recording cannot leave the Karoo. */
+    private fun LinearLayout.torn(s: RecordingSummary): TextView? {
+        var phone: TextView? = null
         val card = TornStrip(context)
         card.setOnClickListener { detailId = s.id; open("detail") }
         card.row {
@@ -271,8 +320,24 @@ class MainActivity : Activity() {
             }
             val (status, color) = status(s)
             text(status, 12f, color, top = 2)
+            if (s.closed && s.id != engine.activeId) phone = text("", 12f, top = 2)
         }
         addView(card, gap(context, 9))
+        return phone
+    }
+
+    /** Whether the iPhone has it, or how far it is; [short] next to the word "iPhone". */
+    private fun TextView.phone(id: String, phone: String?, short: Boolean = false) {
+        val now = app.transfer.sending?.takeIf { it.id == id }
+        val there = app.transfer.onPhone(phone)
+        val to = if (short) "" else "ans iPhone "
+        text = when {
+            now != null -> "↑ wird gerade übertragen · ${now.sent * 100 / now.size} %"
+            there -> "✓ ${to}übertragen"
+            else -> "noch nicht ${to}übertragen"
+        }
+        typeface = font(now != null)
+        setTextColor(getColor(if (now != null) R.color.pen else if (there) R.color.ok else if (short) R.color.ink else R.color.muted))
     }
 
     /** The place of a recording whose file is still being read: the same strip, nothing written on it yet. */
@@ -285,7 +350,7 @@ class MainActivity : Activity() {
         card.isClickable = false
         card.column { setPadding(dp(8), dp(6), dp(12), dp(3)); bar(104, 14f) }
         card.addView(StripView(context, small = true), LinearLayout.LayoutParams(-1, dp(40)))
-        card.column { setPadding(dp(8), dp(3), dp(12), dp(7)); row { minimumHeight = dp(STAMP_LINE); bar(56, 12f) }; bar(150, 12f, top = 2) }
+        card.column { setPadding(dp(8), dp(3), dp(12), dp(7)); row { minimumHeight = dp(STAMP_LINE); bar(56, 12f) }; bar(150, 12f, top = 2); bar(170, 12f, top = 2) }
         addView(card, gap(context, 9))
     }
 
@@ -340,12 +405,20 @@ class MainActivity : Activity() {
         if (readable) strip(c!!, sheet, sample(s)) else sheet.visibility = View.GONE
         val finished = s.id != engine.activeId
         if (!finished) text("Export und Löschen gehen, sobald die Aufzeichnung beendet ist.", 12f, R.color.muted, top = 8)
-        else if (readable) key("Exportieren (EDF+ und CSV)") { export(s) }
+        else if (readable) {
+            key("Exportieren (EDF+ und CSV)") { export(s) }
+            if (s.closed) key("Ans iPhone übertragen", Key.SECOND) { open("send") }
+        }
         else if (c != null) text("Vom Gurt kam kein Signal an, es gibt nichts zu exportieren.", 13f, top = 8)
 
         val (status, color) = status(s)
         text(status, 13f, color, bold = true, top = 10)
         sheet {
+            if (finished && s.closed) {
+                val phone = pair("iPhone", "")
+                live = { phone.phone(s.id, runCatching { engine.store.phone(s.id) }.getOrNull(), short = true) }
+                live?.invoke()
+            }
             pair("Dauer", duration(s))
             pair("Lücken", if (d.gaps.isEmpty()) "keine" else "${d.gaps.size} (${Format.short(s.gapSeconds)})", if (d.gaps.isEmpty()) R.color.ink else R.color.warn)
             pair("Gurt", s.strap ?: "unbekannt")
@@ -400,22 +473,31 @@ class MainActivity : Activity() {
 
     private fun confirmDelete(id: String) {
         val p = engine.store.deletePrompt(id)
-        val box = column(this).apply { setPadding(dp(14), dp(14), dp(14), dp(14)); setBackgroundResource(R.drawable.paper) }
-        box.text("Aufzeichnung löschen?", 18f, bold = true)
-        box.text("${Format.day(p.startEpochMs, System.currentTimeMillis())} · ${Format.duration(p.durationSec)} wird vom Karoo gelöscht.", top = 6)
-        box.text(
-            if (p.exported) "Schon exportiert. Die Dateien in Documents/EKG bleiben."
-            else "Noch nicht exportiert: danach ist sie unwiederbringlich weg.",
-            color = if (p.exported) R.color.muted else R.color.rec, bold = !p.exported, top = 4,
-        )
-        val d = AlertDialog.Builder(this).setView(box).create()
-        box.key("Abbrechen", Key.SECOND, top = 12) { d.dismiss() }
-        box.key("Aufzeichnung löschen", Key.ALERT) {
+        val there = app.transfer.onPhone(p.phone)
+        ask("Aufzeichnung löschen?", "Aufzeichnung löschen", {
+            text("${Format.day(p.startEpochMs, System.currentTimeMillis())} · ${Format.duration(p.durationSec)} wird vom Karoo gelöscht.", top = 6)
+            if (there) text(SpannableStringBuilder().apply {
+                append("✓ Sie ist auf dem iPhone angekommen.", ForegroundColorSpan(getColor(R.color.ok)), Spanned.SPAN_EXCLUSIVE_EXCLUSIVE)
+                setSpan(TypefaceSpan(font(true)), 0, length, Spanned.SPAN_EXCLUSIVE_EXCLUSIVE)
+                if (!p.exported) append(" Hast du sie dort schon gelöscht, ist sie danach ganz weg.")
+            }, top = 4)
+            if (p.exported) text("Schon exportiert. Die Dateien in Documents/EKG bleiben.", color = R.color.muted, top = 4)
+            else if (!there) text("Noch nicht exportiert und nicht ans iPhone übertragen: danach ist sie unwiederbringlich weg.", color = R.color.rec, bold = true, top = 4)
+        }) {
             engine.store.delete(id, confirmed = true)
             recordings = recordings?.filter { it.id != id }
-            d.dismiss()
             open("list")
         }
+    }
+
+    /** A question before something that cannot be taken back. */
+    private fun ask(title: String, yes: String, content: LinearLayout.() -> Unit, act: () -> Unit) {
+        val box = column(this).apply { setPadding(dp(14), dp(14), dp(14), dp(14)); setBackgroundResource(R.drawable.paper) }
+        box.text(title, 18f, bold = true)
+        box.content()
+        val d = AlertDialog.Builder(this).setView(box).create()
+        box.key("Abbrechen", Key.SECOND, top = 12) { d.dismiss() }
+        box.key(yes, Key.ALERT) { d.dismiss(); act() }
         d.window?.setBackgroundDrawableResource(android.R.color.transparent)
         d.show()
         dialog = d
@@ -434,10 +516,7 @@ class MainActivity : Activity() {
             heading("Export läuft …")
             sheet {
                 done = text("0 % fertig", 19f, bold = true)
-                bar = ProgressBar(context, null, android.R.attr.progressBarStyleHorizontal).apply {
-                    progressTintList = ColorStateList.valueOf(getColor(R.color.pen))
-                    progressBackgroundTintList = ColorStateList.valueOf(getColor(R.color.ink))
-                }
+                bar = bar(context, R.color.pen)
                 addView(bar, LinearLayout.LayoutParams(-1, dp(16)))
                 text("EDF+, CSV und Prüfsumme werden geschrieben. Bitte die App offen lassen.", top = 4)
             }
@@ -482,14 +561,8 @@ class MainActivity : Activity() {
     private fun exportFailed(e: Throwable) {
         screen = "export_error"
         page {
-            heading("Export gescheitert")
-            sheet(R.drawable.paper_warn) {
-                text("▲ Es wurde nichts Halbes abgelegt. Die Aufzeichnung ist unverändert auf dem Karoo.", bold = true)
-                text(
-                    if (e is ExportException) "Die Dateien ließen sich nicht schreiben. Ist der Speicher voll?"
-                    else "Unerwarteter Fehler beim Schreiben.", top = 6,
-                )
-            }
+            problem("Export gescheitert", "Es wurde nichts Halbes abgelegt. Die Aufzeichnung ist unverändert auf dem Karoo.",
+                if (e is ExportException) "Die Dateien ließen sich nicht schreiben. Ist der Speicher voll?" else "Unerwarteter Fehler beim Schreiben.")
             key("Noch einmal versuchen", top = 12) { detailId?.let { id -> export(engine.store.detail(id).summary) } }
             key("Zurück", Key.SECOND) { open("detail") }
         }
@@ -604,9 +677,10 @@ class MainActivity : Activity() {
 
     private fun LinearLayout.settings() {
         heading("Einstellungen")
-        if (engine.activeId != null) text("Änderungen am Start gelten ab der nächsten Aufzeichnung.", 12f, R.color.warn, top = 4)
         if (app.updates.available != null) version()
-        text("Start der Aufzeichnung", 15f, bold = true, top = 10)
+        iphone()
+        text("Start der Aufzeichnung", 15f, bold = true, top = 14)
+        if (engine.activeId != null) text("Änderungen gelten ab der nächsten Aufzeichnung.", 12f, R.color.warn, top = 2)
         for ((mode, title, sub) in listOf(
             Triple(StartMode.WITH_RIDE, "Mit der Fahrt", "Empfohlen. Nichts zu vergessen."),
             Triple(StartMode.MANUAL, "Von Hand", "Start und Stopp im EKG-Feld."),
@@ -641,6 +715,32 @@ class MainActivity : Activity() {
         text(NOT_MEDICAL, 11f, R.color.muted, top = 12)
     }
 
+    private fun LinearLayout.iphone() {
+        text("iPhone", 15f, bold = true, top = 10)
+        val paired = app.transfer.pairing
+        sheet {
+            text(if (paired != null) "✓ iPhone gekoppelt" else "Noch kein iPhone gekoppelt", 14f, bold = true)
+            val pending = pending()
+            if (paired == null) text("Nach dem Koppeln kommen alle Aufzeichnungen von selbst aufs iPhone, sobald beide Apps offen und im selben WLAN sind.", 12f, R.color.muted, top = 2)
+            else {
+                pair("seit", Format.date(paired.sinceMs))
+                pair("zuletzt übertragen", app.prefs.lastSentMs.let { if (it == 0L) "noch nichts" else Format.moment(it, System.currentTimeMillis()) })
+                pair("steht noch aus", if (pending == null) "…" else if (pending.isEmpty()) "nichts" else howMany(pending.size), last = true)
+            }
+            if (app.transfer.busy) {
+                text("● Aufzeichnung läuft", 13f, R.color.rec, bold = true, top = 4)
+                text("Übertragen wird erst danach, damit nichts die Aufzeichnung stört.", 12f)
+            } else if (paired != null && !pending.isNullOrEmpty())
+                text("Kommt, sobald EKG am iPhone offen ist und dort „Neue von selbst holen“ an ist.", 12f, R.color.muted, top = 2)
+            if (paired == null) key("iPhone koppeln") { open("pair") }
+            else key("Kopplung aufheben …", Key.SECOND) {
+                ask("Kopplung aufheben?", "Kopplung aufheben", {
+                    text("Neue Aufzeichnungen kommen dann nicht mehr von selbst aufs iPhone. Was schon dort ist, bleibt.", top = 6)
+                }) { app.transfer.unpair { runOnUiThread { load() } } }
+            }
+        }
+    }
+
     private fun LinearLayout.version() {
         text("Version", 15f, bold = true, top = 14)
         val release = app.updates.available
@@ -668,6 +768,7 @@ class MainActivity : Activity() {
             "EKG ${BuildConfig.VERSION_NAME}" to "Freie Software unter der GNU Affero General Public License 3. Der Quelltext liegt auf GitHub: MagicalWig34653/ekg-karoo.",
             "karoo-ext" to "Schnittstelle zum Karoo von SRAM/Hammerhead, Apache-Lizenz 2.0.",
             "Forschungs-EKG" to MitBihSource.ATTRIBUTION,
+            "ZXing" to "Zeichnet den QR-Code. Copyright ZXing authors, Apache-Lizenz 2.0.",
             "Schrift B612" to assets.open("licenses/B612-OFL.txt").bufferedReader().use { it.readText() },
         )) sheet {
             text(name, 14f, bold = true)

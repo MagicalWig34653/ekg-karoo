@@ -1,17 +1,19 @@
 package de.ekgkaroo
 
-import android.app.Activity
 import android.content.Intent
 import android.graphics.Bitmap
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import androidx.test.platform.app.InstrumentationRegistry
 import ekg.core.Ride
+import ekg.transfer.LocalNet
 import org.junit.After
 import org.junit.Assume.assumeTrue
 import org.junit.Before
 import org.junit.Test
 import org.junit.runner.RunWith
 import java.io.File
+import java.net.Inet4Address
+import java.net.InetAddress
 import kotlin.test.assertEquals
 
 /**
@@ -38,10 +40,8 @@ class CrossDeviceTest {
 
     @After fun leave() { if (args.getString("cross") == "true") { app.transfer.unpair(); app.transfer.testNet = null; app.rideState(Ride.IDLE) } }
 
-    private fun open(page: Class<out Activity>, vararg extras: Pair<String, Any>) = instr.startActivitySync(
-        Intent(app, page).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TASK).apply {
-            for ((k, v) in extras) if (v is Boolean) putExtra(k, v) else putExtra(k, v.toString())
-        })
+    private fun open(screen: String) = instr.startActivitySync(Intent(app, MainActivity::class.java).putExtra("screen", screen)
+        .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TASK))
 
     /** Written under another name first: whoever waits for the picture must not read half of it. */
     private fun shot(name: String) {
@@ -58,25 +58,28 @@ class CrossDeviceTest {
     }
 
     private fun ride() {
-        app.rideState(Ride.RECORDING)
+        app.act("start") // sample data only begins by hand
         Thread.sleep(15_000)
-        app.rideState(Ride.IDLE)
+        app.rideState(Ride.RECORDING); app.rideState(Ride.IDLE)
         await("the ride is saved", 20) { app.engine.activeId == null && !app.engine.waiting }
     }
 
-    private fun onPhone() = app.engine.store.list().filter(app.transfer::onPhone).size
+    private fun onPhone() = app.engine.store.list().count { app.transfer.onPhone(it.phone) }
 
     @Test fun pairedOnceThenByItself() {
         ride()
-        open(TransferHostActivity::class.java, "tunnel" to true)
+        // reached with `adb forward` on 127.0.0.1 instead of over the Wi-Fi
+        app.transfer.testNet = LocalNet(InetAddress.getByName("127.0.0.1") as Inet4Address, 8)
+        open("pair")
         await("reachable", 20) { app.transfer.port != null }
+        Thread.sleep(1000)
         shot("cross-code")
         await("the iPhone paired and has the recording", 280) { app.transfer.pairing != null && onPhone() == 1 }
         shot("cross-paired")
-        app.transfer.hideCode() // the page is left
+        open("list")
         ride()
         await("the new one came by itself", 60) { onPhone() == 2 }
-        open(MainActivity::class.java, "screen" to "list")
+        open("list")
         shot("cross-list")
         assertEquals(2, app.engine.store.list().size)
     }

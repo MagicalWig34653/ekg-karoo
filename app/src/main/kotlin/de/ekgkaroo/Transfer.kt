@@ -12,7 +12,6 @@ import android.os.SystemClock
 import android.security.keystore.KeyGenParameterSpec
 import android.security.keystore.KeyProperties
 import android.util.Log
-import ekg.core.RecordingSummary
 import ekg.transfer.Access
 import ekg.transfer.LocalNet
 import ekg.transfer.QrCode
@@ -69,19 +68,32 @@ class Transfer(private val app: App) {
 
     @Volatile var pairing: Pairing? = Pairing.of(app.prefs.pairing)
         private set
-    /** What happens to the page; called on some thread. */
+    /** What the page has to know: of the QR code it shows, or of the paired phone. Called on some thread. */
     @Volatile var onEvent: ((TransferEvent) -> Unit)? = null
+    /** On its way to the phone right now. */
+    @Volatile var sending: TransferEvent.Progress? = null
+        private set
     /** Where the server listens right now; null = the Karoo cannot be reached. */
     @Volatile var port: Int? = null
         private set
     /** Tests only: the emulator is reached through a tunnel that ends elsewhere. */
     @Volatile var testNet: LocalNet? = null
+    /** How long a QR code is good; tests take less. */
+    @Volatile var validMs = Access.VALID_MS
 
-    /** Whether the iPhone has this recording: the paired one, or without a pairing the one that got it by QR code. */
-    fun onPhone(r: RecordingSummary): Boolean = r.phone != null && pairing.let { it == null || phoneId(it.phoneKey) == r.phone }
+    val hasWifi: Boolean get() = (testNet ?: net) != null
+    /** While recording nothing is transferred. */
+    val busy: Boolean get() = app.engine.activeId != null || app.engine.waiting
 
-    private var open = false
-    private var net: LocalNet? = null
+    /**
+     * Whether the iPhone has a recording: the paired one, or without a pairing the one that got it by QR code.
+     * [phone] is what the recording remembers ([ekg.core.RecordingSummary.phone]).
+     */
+    fun onPhone(phone: String?): Boolean = phone != null && pairing.let { it == null || phoneId(it.phoneKey) == phone }
+
+    /** The pages that are open: for a moment there are two when one takes the place of the other. */
+    private val pages = HashSet<Any>()
+    @Volatile private var net: LocalNet? = null
     @Volatile private var shown: Shown? = null
     private var server: TransferServer? = null
     /** What [server] was started with; anything else needs a new one. */
@@ -90,20 +102,30 @@ class Transfer(private val app: App) {
 
     private val wifi = object : ConnectivityManager.NetworkCallback() {
         override fun onLinkPropertiesChanged(network: Network, properties: LinkProperties) {
-            val own = properties.linkAddresses.firstOrNull { it.address is Inet4Address }
-            val next = own?.let { LocalNet(it.address as Inet4Address, it.prefixLength) }
+            val next = own(properties)
             onTicks { if (next?.address != net?.address || next?.prefixLength != net?.prefixLength) net = next; update() }
         }
         override fun onLost(network: Network) = onTicks { net = null; update() }
     }
 
-    /** The app comes to the front or leaves it. */
-    fun appOpen(now: Boolean) = onTicks {
-        if (now == open) return@onTicks
-        open = now
+    private fun own(properties: LinkProperties): LocalNet? =
+        properties.linkAddresses.firstOrNull { it.address is Inet4Address }?.let { LocalNet(it.address as Inet4Address, it.prefixLength) }
+
+    /** The callback takes a moment, and until then the page would say that there is no Wi-Fi. */
+    @Suppress("DEPRECATION") // its replacement only answers later
+    private fun netNow(): LocalNet? = connectivity.allNetworks
+        .filter { connectivity.getNetworkCapabilities(it)?.hasTransport(NetworkCapabilities.TRANSPORT_WIFI) == true }
+        .firstNotNullOfOrNull { connectivity.getLinkProperties(it)?.let(::own) }
+
+    /** A [page] of the app comes to the front or leaves it. */
+    fun appOpen(page: Any, now: Boolean) = onTicks {
+        val before = pages.isNotEmpty()
+        if (now) pages += page else pages -= page
+        if (pages.isNotEmpty() == before) return@onTicks
         if (now) {
             // keys of QR codes whose app was ended before it could clean up
             Keys.all().filter { it.startsWith(KEYS) && it != pairing?.alias }.forEach(Keys::delete)
+            net = netNow()
             connectivity.registerNetworkCallback(NetworkRequest.Builder().addTransportType(NetworkCapabilities.TRANSPORT_WIFI).build(), wifi)
         } else {
             connectivity.unregisterNetworkCallback(wifi)
@@ -114,13 +136,15 @@ class Transfer(private val app: App) {
     }
 
     /** A QR code for this one recording. [done] gets null if there is no Wi-Fi or a recording is running. */
-    fun showOne(id: String, done: (QrCode?) -> Unit) = show(Access.oneRecording(id, SystemClock::elapsedRealtime), done)
+    fun showOne(id: String, done: (QrCode?) -> Unit) = show({ Access.oneRecording(id, SystemClock::elapsedRealtime, validMs) }, done)
 
     /** A QR code that pairs; the phone that uses it takes the place of the one before. */
-    fun showPairing(done: (QrCode?) -> Unit) = show(Access.pairing(SystemClock::elapsedRealtime), done)
+    fun showPairing(done: (QrCode?) -> Unit) = show({ Access.pairing(SystemClock::elapsedRealtime, validMs) }, done)
 
-    private fun show(access: Access, done: (QrCode?) -> Unit) = onTicks {
+    private fun show(newAccess: () -> Access, done: (QrCode?) -> Unit) = onTicks {
         hide()
+        if (!hasWifi || busy) { update(); done(null); return@onTicks }
+        val access = newAccess()
         val alias = KEYS + UUID.randomUUID()
         shown = try { Shown(access, alias, Keys.create(alias)) } catch (e: Exception) { Log.w("EKG", "No key for the QR code", e); null }
         update()
@@ -141,7 +165,7 @@ class Transfer(private val app: App) {
     }
 
     /** Also ends a QR code that is still on the screen, and with it the connection of the phone that used it. */
-    fun unpair() = onTicks { hide(); forget(); update() }
+    fun unpair(done: () -> Unit = {}) = onTicks { hide(); forget(); update(); done() }
 
     /** First the pairing: it has to be gone even if the key store fails. */
     @Synchronized private fun forget() {
@@ -154,8 +178,7 @@ class Transfer(private val app: App) {
     /** Opens, closes or changes the server to what applies now. Called with every tick, so a recording that begins closes it. */
     fun update() {
         val net = testNet ?: net
-        val free = app.engine.activeId == null && !app.engine.waiting
-        val wanted: Any? = if (!open || net == null || !free) null else shown ?: pairing
+        val wanted: Any? = if (pages.isEmpty() || net == null || busy) null else shown ?: pairing
         if (wanted === serving && (server == null || server?.net == net)) return
         stop()
         serving = wanted
@@ -177,7 +200,7 @@ class Transfer(private val app: App) {
     }
 
     private fun start(net: LocalNet, identity: ServerIdentity, port: Int, access: Access) {
-        val started = TransferServer(identity, net, port, access, recordings, { app.engine.activeId == null && !app.engine.waiting }) { event(it, access) }
+        val started = TransferServer(identity, net, port, access, recordings, { !busy }) { event(it, access) }
         server = started
         this.port = started.port
         if (access.kind == null) announce(identity.serviceName, started.port)
@@ -192,18 +215,22 @@ class Transfer(private val app: App) {
         val s = server ?: return
         server = null
         s.close()
+        sending = null
         Log.i("EKG", "Transfer closed")
     }
 
     /** Comes from the threads of the server. */
     private fun event(e: TransferEvent, access: Access) {
+        // a QR code that the page has already replaced or left is over, whatever still comes of it
+        val current = access.kind == null || shown?.access === access
         when (e) {
             is TransferEvent.Connected -> if (e.pairedNow) keep(e, access)
             is TransferEvent.Unpaired -> { forget(); onTicks { hide(); update() } }
+            is TransferEvent.Progress -> sending = e
+            is TransferEvent.Received, is TransferEvent.Left -> sending = null
             is TransferEvent.Closed -> if (e.reason != TransferEvent.Reason.CLOSED) onTicks { if (shown?.access === access) { hide(); update() } }
-            else -> Unit
         }
-        onEvent?.invoke(e)
+        if (current) onEvent?.invoke(e)
     }
 
     /** The pairing is stored before the phone hears that it worked; if the page was left just now, it does not work. */
@@ -212,6 +239,7 @@ class Transfer(private val app: App) {
         val before = pairing
         val next = Pairing(s.alias, e.phoneKey, e.name, System.currentTimeMillis(), port ?: 0)
         app.prefs.pairing = next.json()
+        app.prefs.lastSentMs = 0
         pairing = next
         if (before != null && before.alias != next.alias) Keys.delete(before.alias)
     }
@@ -233,7 +261,10 @@ class Transfer(private val app: App) {
     private val recordings = object : Recordings {
         private val store get() = app.engine.store
         override fun finished() = store.finished(exclude = app.engine.activeId).map { Recording(it.id, store.file(it.id), it.startEpochMs, it.strap) }
-        override fun received(id: String, phoneKey: ByteArray) = store.markOnPhone(id, phoneId(phoneKey))
+        override fun received(id: String, phoneKey: ByteArray) {
+            store.markOnPhone(id, phoneId(phoneKey))
+            if (pairing?.phoneKey.contentEquals(phoneKey)) app.prefs.lastSentMs = System.currentTimeMillis()
+        }
     }
 
     private fun onTicks(block: () -> Unit) { app.ticks.post(block) }
