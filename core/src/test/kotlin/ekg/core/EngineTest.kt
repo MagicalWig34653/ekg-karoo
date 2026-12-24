@@ -343,7 +343,7 @@ class EngineTest {
     @Test fun `further attempts to reconnect do not draw the field again`() {
         outages = listOf(20_000L..400_000L)
         val e = engine()
-        e.rideState(Ride.RECORDING); e.run(190)
+        e.rideState(Ride.RECORDING); e.run(205) // missing for a good three minutes
         val first = e.field().withoutClocks()
         e.run(45) // three more attempts, still the same minute
         assertEquals(first, e.field().withoutClocks())
