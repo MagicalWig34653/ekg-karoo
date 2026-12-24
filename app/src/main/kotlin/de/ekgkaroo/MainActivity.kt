@@ -92,6 +92,16 @@ class MainActivity : Activity() {
         out.putString("detail", detailId)
     }
 
+    override fun onStart() {
+        super.onStart()
+        app.transfer.appOpen(true)
+    }
+
+    override fun onStop() {
+        app.transfer.appOpen(false)
+        super.onStop()
+    }
+
     override fun onResume() {
         super.onResume()
         app.updates.onChange = { runOnUiThread { if (screen == "list" || screen == "settings") show() } }

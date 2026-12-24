@@ -2,5 +2,7 @@
 <manifest xmlns:android="http://schemas.android.com/apk/res/android">
     <application android:usesCleartextTraffic="true">
         <activity android:name=".FieldHostActivity" android:exported="false" />
+        <!-- exported: started with adb when the emulator and an iPhone simulator are tried together -->
+        <activity android:name=".TransferHostActivity" android:exported="true" />
     </application>
 </manifest>
