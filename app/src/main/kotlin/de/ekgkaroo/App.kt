@@ -1,6 +1,7 @@
 package de.ekgkaroo
 
 import android.app.Application
+import android.bluetooth.BluetoothAdapter
 import android.content.BroadcastReceiver
 import android.content.Context
 import android.content.Intent
@@ -130,10 +131,11 @@ class App : Application() {
         updates.check()
         registerReceiver(object : BroadcastReceiver() {
             override fun onReceive(context: Context, intent: Intent) {
+                // Bluetooth coming back may have dropped the waiting request without a word, so it is made anew
                 ticks.post { engine.searchAgain() }
                 if (viewers.isNotEmpty()) wake()
             }
-        }, IntentFilter(Intent.ACTION_SCREEN_ON))
+        }, IntentFilter(Intent.ACTION_SCREEN_ON).apply { addAction(BluetoothAdapter.ACTION_STATE_CHANGED) })
     }
 
     // --- When there is something to do ---

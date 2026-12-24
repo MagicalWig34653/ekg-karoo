@@ -319,7 +319,7 @@ class EngineTest {
         val f = e.field()
         assertEquals(FieldKind.OFF, f.kind)
         assertEquals("Kein Gurt gewählt", f.headline)
-        assertEquals("Gurt in der EKG-App wählen.", f.detail)
+        assertEquals("Gurt in der App wählen, sonst Beispieldaten.", f.detail)
     }
 
     @Test fun `sample data is recorded only when started by hand`() {

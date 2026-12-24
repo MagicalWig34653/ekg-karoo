@@ -236,7 +236,8 @@ class EkgEngine(
         val recording = session.state == SessionState.RECORDING || session.state == SessionState.STOP_ARMED
         if (!recording || !ride.paused() || pipeline.link == LinkState.CONNECTED) { idleSince = -1; isResting = false; return }
         if (idleSince < 0) idleSince = clock()
-        if (!isResting && clock() - idleSince >= REST_AFTER_MS) {
+        // ask the strap itself once more: the link state may lag one retry behind
+        if (!isResting && clock() - idleSince >= REST_AFTER_MS && !strapAdapter.connect(clock())) {
             isResting = true
             session.flush()
             pipeline.release()
@@ -271,7 +272,7 @@ class EkgEngine(
     @Synchronized fun field(): Field {
         val strap = strapName()
         if (!active() && failedAt < 0 && !strapChosen()) return Field(
-            FieldKind.OFF, "EKG · aus", "Kein Gurt gewählt", detail = "Gurt in der EKG-App wählen.",
+            FieldKind.OFF, "EKG · aus", "Kein Gurt gewählt", detail = "Gurt in der App wählen, sonst Beispieldaten.",
             actions = listOf(FieldAction.START),
         )
         if (!active()) return Field(
@@ -329,7 +330,7 @@ class EkgEngine(
             )
             isResting -> base.copy(
                 kind = FieldKind.RESTING, headline = "Gurt fehlt, Suche ruht",
-                detail = "Beim Weiterfahren geht es weiter.", contact = null,
+                detail = "Aufnahme offen. Weiterfahren sucht wieder.", contact = null,
             )
             session.paused -> base.copy(
                 kind = FieldKind.MANUAL_PAUSE, headline = "Pause von Hand: EKG angehalten",

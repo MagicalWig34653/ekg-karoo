@@ -67,7 +67,7 @@ class RestTest {
             val f = e.field()
             assertEquals(FieldKind.RESTING, f.kind)
             assertEquals("Gurt fehlt, Suche ruht", f.headline)
-            assertEquals("Beim Weiterfahren geht es weiter.", f.detail)
+            assertEquals("Aufnahme offen. Weiterfahren sucht wieder.", f.detail)
             assertEquals(listOf(FieldAction.STOP, FieldAction.MARKER), f.actions)
             e.rideState(Ride.IDLE)
             assertFalse(e.resting)
@@ -85,6 +85,16 @@ class RestTest {
         assertFalse(e.resting)
         minutes(2)
         assertTrue(e.resting)
+    }
+
+    @Test fun `a strap put back just before the half hour is not rested past`() {
+        e.rideState(Ride.RECORDING); run(20)
+        strap.worn = false; run(3); e.rideState(Ride.PAUSED_AUTO)
+        run(30 * 60 - 1)
+        strap.worn = true // between two tries of the pipeline, which are 15 s apart by now
+        run(30)
+        assertFalse(e.resting)
+        assertEquals(0, strap.released)
     }
 
     @Test fun `riding on after a long rest searches again and records into the same file`() {
