@@ -2,6 +2,7 @@ package ekg.core
 
 import java.io.File
 import java.io.IOException
+import java.time.Instant
 import java.util.concurrent.ConcurrentHashMap
 
 enum class RecordingState { COMPLETE, RECOVERED, OPEN, DAMAGED, UNREADABLE }
@@ -19,6 +20,8 @@ data class RecordingSummary(
     val strap: String? = null,
     /** Six seconds for the list: around the first marker, otherwise from the middle. */
     val preview: Strip? = null,
+    /** The phone has said that it has the whole file. */
+    val onPhone: Boolean = false,
 )
 
 class RecordingDetail(val summary: RecordingSummary, val contents: JournalContents?) {
@@ -38,7 +41,8 @@ class RecordingStore(private val dir: File) {
     private class Known(val length: Long, val modified: Long, val summary: RecordingSummary)
     private val known = ConcurrentHashMap<String, Known>()
 
-    private fun file(id: String): File {
+    /** The file of a recording. */
+    fun file(id: String): File {
         if (!id.matches(Regex("[A-Za-z0-9._-]+")) || id.startsWith(".")) throw NoSuchElementException(id)
         val f = File(dir, "$id.journal")
         if (!f.isFile) throw NoSuchElementException(id)
@@ -51,10 +55,11 @@ class RecordingStore(private val dir: File) {
         return withNotes(k.summary, f)
     }
 
-    /** Both come from small files next to the journal and can change without it. */
+    /** These come from small files next to the journal and can change without it. */
     private fun withNotes(s: RecordingSummary, f: File) = s.copy(
         exported = Exporter.wasExported(f),
         strap = File(f.path + ".strap").takeIf { it.isFile }?.readText()?.ifBlank { null },
+        onPhone = File(f.path + ".phone").isFile,
     )
 
     private fun read(f: File): Pair<RecordingSummary, JournalContents?> {
@@ -94,6 +99,12 @@ class RecordingStore(private val dir: File) {
     /** Newest first. */
     fun list(): List<RecordingSummary> = files().map(::summary).sortedByDescending { it.startEpochMs }
 
+    /** What can leave the Karoo: closed files that never change again. The running recording belongs into [exclude]. */
+    fun finished(exclude: String? = null): List<RecordingSummary> =
+        list().filter { it.id != exclude && (it.state == RecordingState.COMPLETE || it.state == RecordingState.RECOVERED) }
+
+    fun markOnPhone(id: String) = File(file(id).path + ".phone").writeText("${Instant.now()}\n")
+
     fun detail(id: String): RecordingDetail = read(file(id)).let { (s, c) -> RecordingDetail(s, c) }
 
     /** Rescues open or damaged files at the start; the running recording belongs into [exclude]. */
@@ -121,6 +132,7 @@ class RecordingStore(private val dir: File) {
         val f = file(id)
         File(f.path + ".exported").delete()
         File(f.path + ".strap").delete()
+        File(f.path + ".phone").delete()
         check(f.delete()) { "Deleting failed" }
         known.remove(f.name)
     }

@@ -15,3 +15,10 @@ dependencies {
 }
 
 tasks.test { useJUnitPlatform() }
+
+// the tests of the iPhone app start DemoKaroo with plain `java -cp`
+tasks.register("demoClasspath") {
+    val classpath = sourceSets.test.get().runtimeClasspath
+    dependsOn(classpath)
+    doLast { println(classpath.asPath) }
+}

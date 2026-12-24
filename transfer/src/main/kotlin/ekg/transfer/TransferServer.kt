@@ -67,7 +67,7 @@ sealed interface TransferEvent {
  */
 class TransferServer(
     private val identity: ServerIdentity,
-    private val net: LocalNet,
+    val net: LocalNet,
     preferredPort: Int,
     private val access: Access,
     private val recordings: Recordings,
