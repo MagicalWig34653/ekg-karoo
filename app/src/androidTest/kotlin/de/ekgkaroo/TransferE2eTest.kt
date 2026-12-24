@@ -63,6 +63,14 @@ class TransferE2eTest {
         throw AssertionError("not reached: $what")
     }
 
+    /** Leaves the page with the QR code and waits until the server has started again for the paired phone. */
+    private fun hideCode() {
+        app.transfer.hideCode()
+        val done = CountDownLatch(1)
+        app.ticks.post { done.countDown() } // the transfer works on this thread, one thing after the other
+        assertTrue(done.await(10, TimeUnit.SECONDS))
+    }
+
     private fun record(startMs: Long, seconds: Int): String {
         var now = startMs
         val before = app.engine.store.list().map { it.id }
@@ -122,7 +130,7 @@ class TransferE2eTest {
             s.received(first, sha(s.get(first)))
         }
         assertEquals("iPhone", app.transfer.pairing?.name)
-        app.transfer.hideCode()
+        hideCode()
         await("open for the paired phone") { app.transfer.port != null }
         assertTrue(found(), "announced in the Wi-Fi")
 
@@ -155,7 +163,7 @@ class TransferE2eTest {
         val next = TestPhone(name = "Neues iPhone")
         val again = code(app.transfer::showPairing)
         next.open(again).close()
-        app.transfer.hideCode()
+        hideCode()
         await("open for the new phone") { app.transfer.port != null && app.transfer.pairing?.name == "Neues iPhone" }
         assertEquals(emptyList(), onPhone(), "the new one has nothing yet")
         assertFailsWith<IOException> { phone.open(qr.address, app.transfer.port!!, qr.fingerprint) }
@@ -184,7 +192,7 @@ class TransferE2eTest {
     @Test fun aPairingWithoutItsKeyIsForgotten() {
         open()
         TestPhone().open(code(app.transfer::showPairing)).close()
-        app.transfer.hideCode()
+        hideCode()
         await("paired") { app.transfer.port != null }
         close()
         await("closed with the app") { app.transfer.port == null }
