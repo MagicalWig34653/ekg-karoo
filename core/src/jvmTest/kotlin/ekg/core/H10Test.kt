@@ -75,8 +75,10 @@ class H10Test {
         assertEquals(72, engine.pulse())
         run(8) // 23 s: the strap is gone
         assertNull(engine.pulse())
+        assertTrue(engine.silentSeconds() in 2..4, "away since second 20: ${engine.silentSeconds()}")
         run(22)
         assertEquals(72, engine.pulse())
+        assertEquals(0L, engine.silentSeconds())
         // the strap keeps sending the ECG but no heart rate any more: the last value must not stay
         replay.strap.onHeartRate(byteArrayOf(0, 90), now)
         repeat(8) { now += 1000; replay.strap.onData(PolarPmd.frame(ShortArray(73) { (it % 20 * 40).toShort() }), now); engine.tick() }
