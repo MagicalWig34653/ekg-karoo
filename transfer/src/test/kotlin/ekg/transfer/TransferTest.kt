@@ -214,6 +214,16 @@ class TransferTest {
         phone.open(HOST, server.port, identity.fingerprint).close()
     }
 
+    @Test fun `the phone hears that the pairing has ended, also if that closes everything`() {
+        val phone = TestPhone()
+        lateinit var server: TransferServer
+        server = TransferServer(identity, LocalNet(HOST, 8), 0, Access.paired(phone.keys.public.encoded), recordings, { true }) {
+            if (it is TransferEvent.Unpaired) { server.close(); Thread.sleep(300) } // the app does that
+        }
+        servers += server
+        phone.open(HOST, server.port, identity.fingerprint).use { it.unpair() }
+    }
+
     @Test fun `the phone can end the pairing`() {
         val (_, open) = paired()
         open().use { it.unpair() }

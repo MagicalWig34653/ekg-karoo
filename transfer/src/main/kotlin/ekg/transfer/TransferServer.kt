@@ -205,8 +205,8 @@ class TransferServer(
                     }
                     "unpair" -> {
                         if (access.onlyId != null) throw No("unknown")
-                        onEvent(TransferEvent.Unpaired)
-                        out.reply(JSONObject().put("ok", true))
+                        // the answer first: whoever hears of the end closes this connection
+                        try { out.reply(JSONObject().put("ok", true)) } finally { onEvent(TransferEvent.Unpaired) }
                         return TransferEvent.Reason.CLOSED
                     }
                     else -> throw No("unknown")
