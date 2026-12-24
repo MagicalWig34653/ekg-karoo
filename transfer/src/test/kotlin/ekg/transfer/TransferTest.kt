@@ -383,8 +383,9 @@ class TransferTest {
             s.get(RIDE, most = 1_000_000)
             Thread.sleep(1000) // the Karoo writes on until every buffer is full
             val sent = events.filterIsInstance<TransferEvent.Progress>().last().sent
-            // what the phone's own buffer holds has arrived there
-            assertTrue(sent in 800_000L..1_000_000L + 2 * TestPhone.BUFFER, "$sent")
+            // what the phone's own buffer holds has arrived there; it is as big as the system made it
+            val holds = s.socket.receiveBufferSize
+            assertTrue(sent in 800_000L..1_000_000L + holds, "$sent, the phone's buffer holds $holds")
         }
     }
 
