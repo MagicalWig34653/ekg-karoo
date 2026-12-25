@@ -192,6 +192,15 @@ class ReviewSpotsTest {
         assertEquals(listOf(SpotKind.LONG_PAUSE, SpotKind.EARLY_BEAT), result.spots.map { it.kind }, result.toString())
     }
 
+    @Test fun `what the app already shows as poor signal is not searched either`() {
+        val beats = times(steady(30) + 0.55 + 1.25 + steady(30))
+        val at = sec(beats[31])
+        val result = ReviewSpots.analyse(trace(beats), rate, listOf(at - rate..at + rate))
+        assertTrue(result.searched)
+        assertEquals(emptyList(), result.spots)
+        assertTrue(result.unreadable.any { at in it }, result.unreadable.toString())
+    }
+
     @Test fun `without a quiet stretch nothing is searched, and it says so`() {
         val r = Random(3)
         for (x in listOf(ShortArray(0), ShortArray(60 * rate), ShortArray(60 * rate) { r.nextInt(-800, 801).toShort() })) {

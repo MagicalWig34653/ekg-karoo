@@ -37,14 +37,14 @@ object ReviewSpots {
     private const val EXTRA = 0.1
 
     /** The search as the apps use it: what cannot be read is left out and reported. */
-    fun analyse(values: ShortArray, rate: Int): ReviewResult {
+    fun analyse(values: ShortArray, rate: Int, excluded: List<IntRange> = emptyList()): ReviewResult {
         val pattern = SignalQuality.pattern(values, rate) ?: return ReviewResult(false, emptyList(), emptyList())
         val unreadable = unreadable(values, rate, pattern)
         return ReviewResult(true, find(values, rate, unreadable), unreadable)
     }
 
-    fun analyse(contents: JournalContents): ReviewResult =
-        analyse(contents.window(0, contents.sampleCount), contents.sampleRateHz)
+    fun analyse(contents: JournalContents, excluded: List<IntRange>): ReviewResult =
+        analyse(contents.window(0, contents.sampleCount), contents.sampleRateHz, excluded)
 
     /**
      * Stretches in which nothing is searched: disturbed by the signal check for three seconds or longer (shorter ones
