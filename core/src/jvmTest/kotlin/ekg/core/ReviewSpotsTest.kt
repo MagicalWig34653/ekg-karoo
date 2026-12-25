@@ -69,6 +69,13 @@ class ReviewSpotsTest {
         assertOne(find(trace(beats)), SpotKind.EARLY_BEAT, beats[21])
     }
 
+    @Test fun `an early beat spot covers the short interval, so that there is something to mark`() {
+        val beats = times(steady(20) + 0.55 + 1.25 + steady(20))
+        val spot = find(trace(beats)).single()
+        assertEquals(beats[20], spot.seconds().start, 0.06)
+        assertEquals(beats[21], spot.seconds().endInclusive, 0.06)
+    }
+
     @Test fun `several early beats close together are one spot`() {
         val beats = times(steady(20) + 0.55 + 1.25 + steady(3) + 0.55 + 1.25 + steady(20))
         val spots = find(trace(beats))
