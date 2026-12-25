@@ -74,6 +74,7 @@ class EcgSimulator(
                     g(dt, 0.0, 1200.0, 0.010) + g(dt, 0.04, -250.0, 0.012) + g(dt, 0.25, 300.0, 0.045)
             }
             v += noise(i) * noiseUv
+            if (shaken && t % 20 >= 12 && t % 20 < 17) v += noise(i + 1_000_000_000) * 500
             out[k] = v.roundToInt().coerceIn(-32768, 32767).toShort()
         }
         position += count

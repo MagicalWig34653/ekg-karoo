@@ -8,7 +8,17 @@ import kotlin.math.roundToInt
  * and the result is **not fit for any medical judgement**. It is never stored or exported.
  */
 object Cleaning {
-    fun view(values: ShortArray, rate: Int, known: BeatPattern? = null): CleanedSignal? = null
+    /**
+     * Everything the cleaned view needs. The beat shape is [known] or learned from [values]; null if there is none,
+     * then there is nothing to clean and only the raw values can be shown.
+     */
+    fun view(values: ShortArray, rate: Int, known: BeatPattern? = null): CleanedSignal? {
+        val pattern = known ?: SignalQuality.pattern(values, rate) ?: return null
+        val disturbed = SignalQuality.disturbed(values, rate, pattern)
+        val clean = clean(values, rate, disturbed)
+        val beats = SignalQuality.beats(values, rate, pattern).filter { clean[it] != JournalContents.MISSING }
+        return CleanedSignal(clean, disturbed, beats, pattern)
+    }
 
     fun clean(values: ShortArray, rate: Int, disturbed: List<IntRange>): ShortArray {
         val x = SignalQuality.withoutDrift(values, rate)

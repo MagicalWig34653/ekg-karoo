@@ -106,6 +106,10 @@ object SignalQuality {
         return ranges
     }
 
+    /** R peaks of the beats that look like the pattern, sorted. */
+    internal fun beats(values: ShortArray, rate: Int, pattern: BeatPattern): List<Int> =
+        beats(withoutDrift(values, rate), rate, pattern)
+
     /** The stretches of [values] without gaps. */
     private fun parts(values: ShortArray): List<IntRange> {
         val parts = ArrayList<IntRange>()
