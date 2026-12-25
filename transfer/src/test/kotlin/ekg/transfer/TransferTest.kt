@@ -388,6 +388,7 @@ class TransferTest {
         TestPhone().open(qr).use { it.get(RIDE); it.list() }
         val p = events.filterIsInstance<TransferEvent.Progress>()
         assertEquals(files[RIDE]!!.length(), p.last().size)
+        assertTrue(p.last().sent < p.last().size, "what may still be on its way does not count")
         assertTrue(p.zipWithNext().all { (a, b) -> a.sent < b.sent })
         assertTrue(p.size in 2..101, "not for every packet: ${p.size}")
     }
@@ -398,9 +399,8 @@ class TransferTest {
             s.get(RIDE, most = 1_000_000)
             Thread.sleep(1000) // the Karoo writes on until every buffer is full
             val sent = events.filterIsInstance<TransferEvent.Progress>().last().sent
-            // what the phone's own buffer holds has arrived there; it is as big as the system made it
-            val holds = s.socket.receiveBufferSize
-            assertTrue(sent in 800_000L..1_000_000L + holds, "$sent, the phone's buffer holds $holds")
+            // what waits in the phone's buffers has arrived there too; Linux lets them hold more than the socket says
+            assertTrue(sent in 800_000L..1_000_000L + 512 * 1024, "$sent")
         }
     }
 
