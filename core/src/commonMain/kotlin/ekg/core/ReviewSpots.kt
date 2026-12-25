@@ -9,6 +9,9 @@ enum class SpotKind { EARLY_BEAT, LONG_PAUSE, IRREGULAR, PULSE_JUMP }
 /** A place worth looking at: sample indices [start]..[end], [count] findings of this kind merged into it. */
 data class ReviewSpot(val kind: SpotKind, val start: Int, val end: Int, val count: Int = 1)
 
+/** Result of a search. Without a quiet stretch to learn the beat from, nothing is [searched]. */
+data class ReviewResult(val searched: Boolean, val spots: List<ReviewSpot>, val unreadable: List<IntRange>)
+
 /**
  * Searches a single-lead trace for places worth looking at. It only compares the times of the beats; it names what
  * can be seen in the trace and judges nothing. No medical device: it raises false alarms and it misses things.
@@ -27,6 +30,8 @@ object ReviewSpots {
     private const val JUMP_WITHIN_S = 12.0
     private const val MERGE_S = 20.0
     private const val LOOK_BACK = 0.25
+
+    fun analyse(values: ShortArray, rate: Int): ReviewResult = ReviewResult(false, emptyList(), emptyList())
 
     fun find(values: ShortArray, rate: Int, excluded: List<IntRange>): List<ReviewSpot> {
         val spots = merge(findings(values, rate, excluded), (MERGE_S * rate).toInt())

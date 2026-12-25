@@ -138,6 +138,69 @@ class ReviewSpotsTest {
         assertEquals(emptyList(), find(x))
     }
 
+    // the disturbances of the signal check, put into the trace: none of them may raise a spot
+
+    private fun sec(s: Double) = (s * rate).toInt()
+    private fun quiet() = trace(times(steady(80)))
+    private fun ShortArray.change(from: Double, to: Double, f: (Int, Int) -> Int): ShortArray {
+        for (i in sec(from) until sec(to)) this[i] = f(i, this[i].toInt()).coerceIn(-32767, 32767).toShort()
+        return this
+    }
+
+    private fun assertNothing(x: ShortArray) {
+        val result = ReviewSpots.analyse(x, rate)
+        assertTrue(result.searched)
+        assertEquals(emptyList(), result.spots)
+    }
+
+    @Test fun `muscle noise, long or short, raises no spot`() {
+        for (to in listOf(27.0, 21.5)) {
+            val r = Random(5)
+            assertNothing(quiet().change(20.0, to) { _, v -> v + r.nextInt(-700, 701) })
+        }
+    }
+
+    @Test fun `lost contact, long or short, is no pause`() {
+        for (to in listOf(36.0, 32.5)) assertNothing(quiet().change(30.0, to) { _, _ -> 0 })
+    }
+
+    @Test fun `an overdriven signal raises no spot`() =
+        assertNothing(quiet().change(40.0, 44.0) { i, _ -> if (i / 40 % 2 == 0) 32767 else -32767 })
+
+    @Test fun `jolts of the strap raise no spot`() {
+        val r = Random(9)
+        var level = 0
+        assertNothing(quiet().change(15.0, 22.0) { i, v -> if (i % 17 == 0) level = r.nextInt(-2500, 2501); v + level })
+    }
+
+    @Test fun `a single jolt between two beats is no early beat`() {
+        val beats = times(steady(80))
+        for (at in listOf(beats[25] + 0.35, beats[40] + 0.5)) {
+            assertNothing(trace(beats).change(at, at + 0.08) { _, v -> v + 1800 })
+        }
+    }
+
+    @Test fun `the unreadable stretches are reported`() {
+        val result = ReviewSpots.analyse(quiet().change(30.0, 36.0) { _, _ -> 0 }, rate)
+        assertTrue(result.unreadable.any { sec(33.0) in it }, result.unreadable.toString())
+        assertTrue(result.unreadable.none { sec(10.0) in it || sec(50.0) in it }, result.unreadable.toString())
+    }
+
+    @Test fun `a real pause and a real early beat survive the signal check`() {
+        val beats = times(steady(30) + 4.5 + steady(30) + 0.55 + 1.25 + steady(30))
+        val result = ReviewSpots.analyse(trace(beats), rate)
+        assertEquals(listOf(SpotKind.LONG_PAUSE, SpotKind.EARLY_BEAT), result.spots.map { it.kind }, result.toString())
+    }
+
+    @Test fun `without a quiet stretch nothing is searched, and it says so`() {
+        val r = Random(3)
+        for (x in listOf(ShortArray(0), ShortArray(60 * rate), ShortArray(60 * rate) { r.nextInt(-800, 801).toShort() })) {
+            val result = ReviewSpots.analyse(x, rate)
+            assertFalse(result.searched)
+            assertEquals(emptyList(), result.spots)
+        }
+    }
+
     @Test fun `empty, short, flat and pure noise give nothing and do not fail`() {
         val r = Random(3)
         assertEquals(emptyList(), find(ShortArray(0)))
