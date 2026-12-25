@@ -81,6 +81,25 @@ class ReviewSpotsTest {
         assertOne(find(trace(beats)), SpotKind.LONG_PAUSE, beats[20] + 1.3)
     }
 
+    @Test fun `small waves inside a long pause do not count as beats`() {
+        val beats = times(steady(20) + 5.0 + steady(20))
+        val x = trace(beats)
+        for (k in 1..4) { // P waves without a beat behind them
+            val at = beats[20] + 0.9 * k
+            for (i in ((at - 0.1) * rate).toInt()..((at + 0.1) * rate).toInt()) {
+                val t = i.toDouble() / rate - at
+                x[i] = (x[i] + 220 * exp(-0.5 * (t / 0.025) * (t / 0.025))).roundToInt().toShort()
+            }
+        }
+        assertOne(find(x), SpotKind.LONG_PAUSE, beats[20] + 2.5)
+    }
+
+    @Test fun `early beats in a row of alternating intervals are still found`() {
+        val beats = times(steady(20) + List(6) { listOf(0.55, 1.25) }.flatten() + steady(20))
+        val spots = find(trace(beats)).filter { it.kind == SpotKind.EARLY_BEAT }
+        assertEquals(6, spots.sumOf { it.count }, find(trace(beats)).toString())
+    }
+
     @Test fun `half a minute of strongly varying intervals`() {
         val r = Random(4)
         val beats = times(steady(30) + List(60) { r.nextDouble(0.5, 1.1) } + steady(30))
