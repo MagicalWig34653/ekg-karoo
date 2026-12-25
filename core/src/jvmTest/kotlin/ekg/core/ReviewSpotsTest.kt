@@ -225,4 +225,11 @@ class ReviewSpotsTest {
         assertEquals(listOf(SpotKind.LONG_PAUSE, SpotKind.EARLY_BEAT), spots.map { it.kind }, spots.toString())
         assertTrue(spots.all { it.start >= 0 && it.end <= x.size && it.start <= it.end })
     }
+
+    /** The sample recording of the apps: its first minute has one early beat, after about 6 s. */
+    @Test fun `the first 25 s of the MIT-BIH sample have their early beat`() {
+        val spots = ReviewSpots.analyse(MitBihSource().next(25 * 130), 130).spots
+        assertEquals(listOf(SpotKind.EARLY_BEAT), spots.map { it.kind }, spots.toString())
+        assertTrue(spots[0].start in 4 * 130..8 * 130, spots.toString())
+    }
 }
