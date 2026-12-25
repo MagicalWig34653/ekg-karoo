@@ -18,6 +18,8 @@ class EcgSimulator(
     private val bpm: Int = 60,
     private val noiseUv: Double = 15.0,
     private val bpmVariation: Double = 0.04,
+    /** Muscle noise from second 12 to 17 of every 20, to try the detection of disturbed stretches. */
+    private val shaken: Boolean = false,
 ) : SampleSource {
     /** Index des nächsten Werts. */
     override var position: Long = 0
@@ -72,6 +74,7 @@ class EcgSimulator(
                     g(dt, 0.0, 1200.0, 0.010) + g(dt, 0.04, -250.0, 0.012) + g(dt, 0.25, 300.0, 0.045)
             }
             v += noise(i) * noiseUv
+            if (shaken && t % 20 >= 12 && t % 20 < 17) v += noise(i + 1_000_000_000) * 500
             out[k] = v.roundToInt().coerceIn(-32768, 32767).toShort()
         }
         position += count
