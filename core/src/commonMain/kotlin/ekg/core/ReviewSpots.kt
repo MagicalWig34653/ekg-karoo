@@ -80,7 +80,7 @@ object ReviewSpots {
         val spots = merge(findings(values, rate, excluded), (MERGE_S * rate).toInt())
         // inside a stretch of irregular rhythm "earlier than expected" adds nothing
         val irregular = spots.filter { it.kind == SpotKind.IRREGULAR }
-        return spots.filterNot { s -> s.kind == SpotKind.EARLY_BEAT && irregular.any { s.start >= it.start && s.end <= it.end } }
+        return spots.filterNot { s -> s.kind == SpotKind.EARLY_BEAT && irregular.any { s.end in it.start..it.end } }
     }
 
     /** The single findings before those close together are merged into spots. */
@@ -199,7 +199,8 @@ object ReviewSpots {
             fun whole(sum: Int) = abs(sum - expected) <= EXTRA * expected
             val split = whole(rr[k - 1] + rr[k]) || k + 1 < rr.size && whole(rr[k] + rr[k + 1])
             rr[k] < EARLY_RATIO * expected && !split
-        }.map { ReviewSpot(SpotKind.EARLY_BEAT, beats[it + 1], beats[it + 1]) }
+        // from the beat before to the early one: the short interval is what there is to see
+        }.map { ReviewSpot(SpotKind.EARLY_BEAT, beats[it], beats[it + 1]) }
     }
 
     internal fun pauses(beats: IntArray, rate: Int) = intervals(beats).withIndex()

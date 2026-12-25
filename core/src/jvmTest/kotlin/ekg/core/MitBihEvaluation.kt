@@ -112,7 +112,7 @@ class MitBihEvaluation {
             val out = excluded(r)
             val findings = ReviewSpots.findings(r.values, rate, out)
             fun at(kind: SpotKind, pick: (ReviewSpot) -> Int) = findings.filter { it.kind == kind }.map(pick).sorted().toIntArray()
-            s.early.add(r.premature, at(SpotKind.EARLY_BEAT) { it.start }, tolerance)
+            s.early.add(r.premature, at(SpotKind.EARLY_BEAT) { it.end }, tolerance)
             // the reference for pauses and jumps: the same rule on the annotated beats
             s.pause.add(ReviewSpots.pauses(r.beats, rate).map { it.start }.toIntArray(), at(SpotKind.LONG_PAUSE) { it.start }, tolerance)
             s.jump.add(ReviewSpots.jumps(r.beats, rate).map { it.start }.toIntArray(), at(SpotKind.PULSE_JUMP) { it.start }, 5 * rate)
