@@ -164,7 +164,7 @@ class MitBihEvaluation {
             }
             out.append(report("without the signal check", evaluate(records) { emptyList() }))
             out.append(report("with the signal check", evaluate(records) { r ->
-                SignalQuality.pattern(r.values, rate)?.let { SignalQuality.disturbed(r.values, rate, it) } ?: listOf(r.values.indices)
+                ReviewSpots.analyse(r.values, rate).let { if (it.searched) it.unreadable else listOf(r.values.indices) }
             }))
         }
         File(System.getenv("MITDB_REPORT") ?: "mitdb-report.txt").writeText(out.toString())

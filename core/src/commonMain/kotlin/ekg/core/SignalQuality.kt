@@ -66,8 +66,12 @@ object SignalQuality {
         return best
     }
 
-    /** Disturbed stretches as sample ranges, sorted and apart. Missing values (gaps) are not counted as disturbed. */
-    fun disturbed(values: ShortArray, rate: Int, pattern: BeatPattern): List<IntRange> {
+    /**
+     * Disturbed stretches as sample ranges, sorted and apart. Missing values (gaps) are not counted as disturbed.
+     * With [quietPauses] false, a long stretch without a beat counts only if there is something large in it: the
+     * search for places worth looking at needs the quiet ones, they are what it calls a long pause.
+     */
+    fun disturbed(values: ShortArray, rate: Int, pattern: BeatPattern, quietPauses: Boolean = true): List<IntRange> {
         val x = withoutDrift(values, rate)
         val beats = beats(x, rate, pattern)
         val ranges = ArrayList<IntRange>()
@@ -97,7 +101,7 @@ object SignalQuality {
                 // a beat cut off at the edge of a part cannot match: the edge alone never counts as noise
                 val noisy = swing(x, if (left == null) from + pattern.shape.size else from,
                     if (right == null) to - pattern.shape.size else to) > NOISE_BETWEEN * pattern.swing
-                if (!tooLong && !noisy) continue
+                if (!(tooLong && quietPauses) && !noisy) continue
                 val joins = ranges.isNotEmpty() && ranges.last().last + 1 >= from
                 if (joins) ranges[ranges.size - 1] = ranges.last().first until to else ranges.add(from until to)
                 end = to
