@@ -7,6 +7,7 @@ data class Settings(val startMode: StartMode = StartMode.WITH_RIDE, val stopOnMa
 
 enum class FieldKind { OFF, CHECKING, RUNNING, AUTO_PAUSE, MANUAL_PAUSE, POOR, STRAP_LOST, STOP_ARMED, STOPPED }
 enum class FieldAction { START, STOP, MARKER, RESUME }
+enum class StorageWarning { WRITE_FAILED, LOW_SPACE }
 
 /** Alles, was das Datenfeld zeigt; `contact == null` heißt unbekannt (nie raten). */
 data class Field(
@@ -21,6 +22,18 @@ data class Field(
     val batteryText: String = "unbekannt",
     val storageWarning: String? = null,
     val actions: List<FieldAction> = emptyList(),
+    // The values behind the texts above: an app builds on these and never reads a number out of a sentence.
+    /** Gaps so far, the running one included. */
+    val gapCount: Int = 0,
+    val storageWarningKind: StorageWarning? = null,
+    /** Null before the first save and without a recording. */
+    val secondsSinceSave: Long? = null,
+    /** Only while the stop waits for the second tap. */
+    val stopConfirmRemainingSec: Int? = null,
+    /** Only once stopped: time left to continue the same recording. */
+    val resumeRemainingSec: Int? = null,
+    /** Only once stopped. */
+    val savedDurationSec: Double? = null,
 )
 
 /** Automatische Runden (Strecke, Zeit, Ort …) sind kein Marker; alles andere (Rundentaste) schon. */
@@ -64,6 +77,8 @@ class EkgEngine(
     private var savedSeen = 0L
     private var savedAt = 0L
     private var lastMarkerAt = -1.0
+    /** See [RecordingSession.openJournal]. */
+    internal var openJournal: ((PlatformFile, Int, Long) -> JournalSink)? = null
     private var storageDismissed = false
 
     val activeId: String? @JvmSync get() = if (active()) session.id else null
@@ -113,6 +128,7 @@ class EkgEngine(
     private fun begin(start: () -> Unit) {
         if (active()) return
         reset()
+        openJournal?.let { session.openJournal = it }
         start()
         if (!active()) return
         // nur Beiwerk: scheitert das, läuft die Aufzeichnung trotzdem
@@ -188,12 +204,18 @@ class EkgEngine(
         val markerText = "${stats.markerCount} Marker" +
             if (lastMarkerAt >= 0) " · letzter bei ${Format.short(lastMarkerAt)}" else ""
         val st = storage.status()
-        val warning = when {
-            stats.writeError -> "Speichern scheitert gerade. Werte bleiben im Arbeitsspeicher."
-            st.low && !storageDismissed -> "Nur noch ${st.freeBytes / 1_000_000} MB frei."
+        val warningKind = when {
+            stats.writeError -> StorageWarning.WRITE_FAILED
+            st.low && !storageDismissed -> StorageWarning.LOW_SPACE
             else -> null
         }
-        val saved = if (savedSeen > 0) "gesichert vor ${(clock() - savedAt) / 1000} s" else "gesichert wird schon"
+        val warning = when (warningKind) {
+            StorageWarning.WRITE_FAILED -> "Speichern scheitert gerade. Werte bleiben im Arbeitsspeicher."
+            StorageWarning.LOW_SPACE -> "Nur noch ${st.freeBytes / 1_000_000} MB frei."
+            null -> null
+        }
+        val sinceSave = if (savedSeen > 0) (clock() - savedAt) / 1000 else null
+        val saved = sinceSave?.let { "gesichert vor $it s" } ?: "gesichert wird schon"
         val title = "REC ${Format.duration(elapsed())}"
         strapAdapter.batteryPercent?.let { lastBattery = it }
         // bei Funkverlust nie den alten Wert als aktuell zeigen
@@ -204,22 +226,29 @@ class EkgEngine(
         }
         val running = listOf(FieldAction.STOP, FieldAction.MARKER)
         val base = Field(FieldKind.RUNNING, title, "", contact = pipeline.contact.state(), savedText = saved,
-            gapText = gapText, markerText = markerText, storageWarning = warning, batteryText = battery, actions = running)
+            gapText = gapText, markerText = markerText, storageWarning = warning, batteryText = battery, actions = running,
+            gapCount = gaps, storageWarningKind = warningKind, secondsSinceSave = sinceSave)
 
         return when {
-            session.state == SessionState.STOPPED_RESUMABLE -> base.copy(
-                kind = FieldKind.STOPPED, title = "EKG gestoppt",
-                headline = "${Format.duration(stats.durationSec)} gespeichert",
-                detail = ((session.resumeRemainingMs() + 999) / 1000).let {
-                    "Noch ${it / 60}:${(it % 60).toInt().pad()} min: gleiche Aufzeichnung."
-                },
-                contact = null, actions = listOf(FieldAction.RESUME),
-            )
-            session.state == SessionState.STOP_ARMED -> base.copy(
-                kind = FieldKind.STOP_ARMED,
-                headline = "Wirklich stoppen? Noch ${((session.armedRemainingMs() + 999) / 1000)} s.",
-                detail = "Ohne zweites Tippen läuft die Aufzeichnung weiter.",
-            )
+            session.state == SessionState.STOPPED_RESUMABLE -> {
+                val left = ((session.resumeRemainingMs() + 999) / 1000).toInt()
+                base.copy(
+                    kind = FieldKind.STOPPED, title = "EKG gestoppt",
+                    headline = "${Format.duration(stats.durationSec)} gespeichert",
+                    detail = "Noch ${left / 60}:${(left % 60).pad()} min: gleiche Aufzeichnung.",
+                    contact = null, actions = listOf(FieldAction.RESUME),
+                    savedDurationSec = stats.durationSec, resumeRemainingSec = left,
+                )
+            }
+            session.state == SessionState.STOP_ARMED -> {
+                val left = ((session.armedRemainingMs() + 999) / 1000).toInt()
+                base.copy(
+                    kind = FieldKind.STOP_ARMED,
+                    headline = "Wirklich stoppen? Noch $left s.",
+                    detail = "Ohne zweites Tippen läuft die Aufzeichnung weiter.",
+                    stopConfirmRemainingSec = left,
+                )
+            }
             session.paused -> base.copy(
                 kind = FieldKind.MANUAL_PAUSE, headline = "Pause von Hand: EKG angehalten",
                 detail = "Läuft weiter, sobald die Fahrt weiterläuft.", contact = null,
