@@ -32,6 +32,8 @@ class RecordingSession(
     var startEpochMs: Long = 0
         private set
     private var recorder: Recorder? = null
+    /** Opens the journal of a new recording; replaced in tests to let writing fail. */
+    internal var openJournal: (PlatformFile, Int, Long) -> JournalSink = { file, rate, start -> JournalWriter.create(file, rate, start) }
     private var armedAt = 0L
     private var stoppedAt = 0L
 
@@ -46,7 +48,7 @@ class RecordingSession(
         var name = base
         while (dir.child("$name.journal").isPresent) name = "$base-${++n}"
         id = name
-        recorder = Recorder(JournalWriter.create(dir.child("$name.journal"), sampleRateHz, startEpochMs),
+        recorder = Recorder(openJournal(dir.child("$name.journal"), sampleRateHz, startEpochMs),
             sampleRateHz, stopOnManualPause = stopOnManualPause)
         state = SessionState.RECORDING
     }
@@ -62,8 +64,7 @@ class RecordingSession(
 
     @JvmSync fun marker(source: MarkerSource): Boolean {
         if (state != SessionState.RECORDING && state != SessionState.STOP_ARMED) return false
-        recorder!!.marker(source)
-        return true
+        return recorder!!.marker(source)
     }
 
     @JvmSync fun onRidePause(manual: Boolean) { if (state == SessionState.RECORDING) recorder!!.onRidePause(manual) }
