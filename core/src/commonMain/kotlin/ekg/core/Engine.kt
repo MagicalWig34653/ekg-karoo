@@ -18,6 +18,8 @@ data class Field(
     val savedText: String? = null,
     val gapText: String = "keine",
     val markerText: String = "0 Marker",
+    /** Markers written to the journal; the number behind [markerText]. */
+    val markerCount: Int = 0,
     val batteryText: String = "unbekannt",
     val storageWarning: String? = null,
     val actions: List<FieldAction> = emptyList(),
@@ -64,6 +66,8 @@ class EkgEngine(
     private var savedSeen = 0L
     private var savedAt = 0L
     private var lastMarkerAt = -1.0
+    /** See [RecordingSession.openJournal]. */
+    internal var openJournal: ((PlatformFile, Int, Long) -> JournalSink)? = null
     private var storageDismissed = false
 
     val activeId: String? @JvmSync get() = if (active()) session.id else null
@@ -113,6 +117,7 @@ class EkgEngine(
     private fun begin(start: () -> Unit) {
         if (active()) return
         reset()
+        openJournal?.let { session.openJournal = it }
         start()
         if (!active()) return
         // nur Beiwerk: scheitert das, läuft die Aufzeichnung trotzdem
@@ -209,7 +214,7 @@ class EkgEngine(
         }
         val running = listOf(FieldAction.STOP, FieldAction.MARKER)
         val base = Field(FieldKind.RUNNING, title, "", contact = pipeline.contact.state(), savedText = saved,
-            gapText = gapText, markerText = markerText, storageWarning = warning, batteryText = battery, actions = running)
+            gapText = gapText, markerText = markerText, markerCount = stats.markerCount, storageWarning = warning, batteryText = battery, actions = running)
 
         return when {
             session.state == SessionState.STOPPED_RESUMABLE -> base.copy(
