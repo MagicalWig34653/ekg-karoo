@@ -64,8 +64,7 @@ class RecordingSession(
 
     @JvmSync fun marker(source: MarkerSource): Boolean {
         if (state != SessionState.RECORDING && state != SessionState.STOP_ARMED) return false
-        recorder!!.marker(source)
-        return true
+        return recorder!!.marker(source)
     }
 
     @JvmSync fun onRidePause(manual: Boolean) { if (state == SessionState.RECORDING) recorder!!.onRidePause(manual) }

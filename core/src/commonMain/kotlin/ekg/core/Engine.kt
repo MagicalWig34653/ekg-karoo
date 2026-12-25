@@ -19,6 +19,8 @@ data class Field(
     val savedText: String? = null,
     val gapText: String = "keine",
     val markerText: String = "0 Marker",
+    /** Markers written to the journal; the number behind [markerText]. */
+    val markerCount: Int = 0,
     val batteryText: String = "unbekannt",
     val storageWarning: String? = null,
     val actions: List<FieldAction> = emptyList(),
@@ -226,8 +228,8 @@ class EkgEngine(
         }
         val running = listOf(FieldAction.STOP, FieldAction.MARKER)
         val base = Field(FieldKind.RUNNING, title, "", contact = pipeline.contact.state(), savedText = saved,
-            gapText = gapText, markerText = markerText, storageWarning = warning, batteryText = battery, actions = running,
-            gapCount = gaps, storageWarningKind = warningKind, secondsSinceSave = sinceSave)
+            gapText = gapText, markerText = markerText, markerCount = stats.markerCount, storageWarning = warning, batteryText = battery,
+            actions = running, gapCount = gaps, storageWarningKind = warningKind, secondsSinceSave = sinceSave)
 
         return when {
             session.state == SessionState.STOPPED_RESUMABLE -> {
