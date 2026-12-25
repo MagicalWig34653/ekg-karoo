@@ -149,6 +149,19 @@ class MitBihEvaluation {
             for (r in records) beats.add(r.beats, ReviewSpots.beats(r.values, rate), rate * 15 / 100)
             out.appendLine("# $split, ${records.size} records")
             out.appendLine("beats: $beats")
+            if (System.getenv("MITDB_DUMP") != null) for (r in records) {
+                val disturbed = SignalQuality.pattern(r.values, rate)?.let { SignalQuality.disturbed(r.values, rate, it) } ?: listOf(r.values.indices)
+                var afibFrom = -1
+                val afib = ArrayList<String>()
+                for (i in 0..r.afib.size) {
+                    val on = i < r.afib.size && r.afib[i]
+                    if (on && afibFrom < 0) afibFrom = i
+                    if (!on && afibFrom >= 0) { afib += "$afibFrom-$i"; afibFrom = -1 }
+                }
+                println("DUMP ${r.name} ${r.values.size}|${ReviewSpots.beats(r.values, rate).joinToString(",")}|" +
+                    "${r.beats.joinToString(",")}|${r.premature.joinToString(",")}|" +
+                    "${disturbed.joinToString(",") { "${it.first}-${it.last}" }}|${afib.joinToString(",")}")
+            }
             out.append(report("without the signal check", evaluate(records) { emptyList() }))
             out.append(report("with the signal check", evaluate(records) { r ->
                 SignalQuality.pattern(r.values, rate)?.let { SignalQuality.disturbed(r.values, rate, it) } ?: listOf(r.values.indices)
