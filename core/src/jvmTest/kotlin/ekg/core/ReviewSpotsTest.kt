@@ -1,0 +1,137 @@
+package ekg.core
+
+import kotlin.math.PI
+import kotlin.math.abs
+import kotlin.math.exp
+import kotlin.math.roundToInt
+import kotlin.math.sin
+import kotlin.random.Random
+import kotlin.test.*
+
+/** All signals are invented: beats at times the test chooses, so what is in the trace is known exactly. */
+class ReviewSpotsTest {
+    private val rate = 130
+
+    /** A trace with a beat at each of [beats] (seconds): P, QRS and T wave, slight drift and noise. */
+    private fun trace(beats: List<Double>, seconds: Double = beats.last() + 1, amplitude: Double = 1200.0): ShortArray {
+        val r = Random(7)
+        val out = DoubleArray((seconds * rate).toInt()) { 60 * sin(2 * PI * 0.25 * it / rate) + r.nextDouble(-15.0, 15.0) }
+        for (b in beats) for (i in ((b - 0.5) * rate).toInt()..((b + 0.6) * rate).toInt()) {
+            if (i !in out.indices) continue
+            val t = i.toDouble() / rate - b
+            fun g(mu: Double, amp: Double, sigma: Double) = amp * exp(-0.5 * ((t - mu) / sigma).let { it * it })
+            out[i] += g(-0.2, 120.0, 0.025) + g(-0.04, -150.0, 0.01) + g(0.0, amplitude, 0.01) +
+                g(0.04, -250.0, 0.012) + g(0.25, 300.0, 0.045)
+        }
+        return ShortArray(out.size) { out[it].roundToInt().toShort() }
+    }
+
+    /** Beat times from intervals in seconds. */
+    private fun times(intervals: List<Double>) = intervals.runningFold(0.5, Double::plus)
+    private fun steady(count: Int, rr: Double = 0.9) = List(count) { rr }
+
+    private fun find(x: ShortArray, excluded: List<IntRange> = emptyList()) = ReviewSpots.find(x, rate, excluded)
+    private fun ReviewSpot.seconds() = start.toDouble() / rate..end.toDouble() / rate
+
+    private fun assertOne(spots: List<ReviewSpot>, kind: SpotKind, at: Double) {
+        assertEquals(listOf(kind), spots.map { it.kind }, spots.toString())
+        assertTrue(at in spots[0].seconds().let { it.start - 1.0..it.endInclusive + 1.0 }, "at $at: ${spots[0].seconds()}")
+    }
+
+    @Test fun `every beat is found once, at any pulse and upside down`() {
+        for (rr in listOf(1.4, 0.9, 0.5, 0.35)) for (sign in listOf(1, -1)) {
+            val beats = times(steady(60, rr))
+            val x = trace(beats).let { t -> ShortArray(t.size) { (t[it] * sign).toShort() } }
+            val found = ReviewSpots.beats(x, rate)
+            assertEquals(beats.size, found.size, "rr $rr sign $sign")
+            for ((b, i) in beats.zip(found.toList())) assertTrue(abs(i.toDouble() / rate - b) < 0.06, "rr $rr beat $b at $i")
+        }
+    }
+
+    @Test fun `smaller beats after large ones are still found`() {
+        val beats = times(steady(60))
+        val x = trace(beats)
+        for (i in x.size / 2 until x.size) x[i] = (x[i] * 0.4).roundToInt().toShort()
+        assertEquals(beats.size, ReviewSpots.beats(x, rate).size)
+    }
+
+    @Test fun `a regular trace has no spot`() {
+        for (rr in listOf(1.5, 0.9, 0.5, 0.36)) assertEquals(emptyList(), find(trace(times(steady(120, rr)))), "rr $rr")
+    }
+
+    @Test fun `a slowly changing pulse has no spot`() {
+        val intervals = List(200) { 0.9 - 0.45 * it / 200 } // 67 to 133 per minute within two and a half minutes
+        assertEquals(emptyList(), find(trace(times(intervals))))
+    }
+
+    @Test fun `a beat earlier than expected`() {
+        val beats = times(steady(20) + 0.55 + 1.25 + steady(20))
+        assertOne(find(trace(beats)), SpotKind.EARLY_BEAT, beats[21])
+    }
+
+    @Test fun `several early beats close together are one spot`() {
+        val beats = times(steady(20) + 0.55 + 1.25 + steady(3) + 0.55 + 1.25 + steady(20))
+        val spots = find(trace(beats))
+        assertEquals(listOf(SpotKind.EARLY_BEAT), spots.map { it.kind }, spots.toString())
+        assertEquals(2, spots[0].count)
+    }
+
+    @Test fun `a pause of more than two seconds`() {
+        val beats = times(steady(20) + 2.6 + steady(20))
+        assertOne(find(trace(beats)), SpotKind.LONG_PAUSE, beats[20] + 1.3)
+    }
+
+    @Test fun `half a minute of strongly varying intervals`() {
+        val r = Random(4)
+        val beats = times(steady(30) + List(60) { r.nextDouble(0.5, 1.1) } + steady(30))
+        val spots = find(trace(beats)).filter { it.kind == SpotKind.IRREGULAR }
+        assertEquals(1, spots.size, find(trace(beats)).toString())
+        val (from, to) = spots[0].seconds().let { it.start to it.endInclusive }
+        assertTrue(from in beats[30] - 15..beats[30] + 15 && to in beats[90] - 15..beats[90] + 15, "$from..$to")
+    }
+
+    @Test fun `ten seconds of varying intervals are too short to be called irregular`() {
+        val r = Random(4)
+        val beats = times(steady(30) + List(12) { r.nextDouble(0.5, 1.1) } + steady(30))
+        assertTrue(find(trace(beats)).none { it.kind == SpotKind.IRREGULAR })
+    }
+
+    @Test fun `a sudden jump of the pulse, up and down`() {
+        val beats = times(steady(30, 0.9) + steady(60, 0.5) + steady(30, 0.9)) // 67 to 120 and back
+        val spots = find(trace(beats)).filter { it.kind == SpotKind.PULSE_JUMP }
+        assertEquals(2, spots.size, find(trace(beats)).toString())
+        assertTrue(abs(spots[0].seconds().start - beats[30]) < 5, spots.toString())
+        assertTrue(abs(spots[1].seconds().start - beats[90]) < 5, spots.toString())
+    }
+
+    @Test fun `nothing inside a disturbed stretch gives a spot`() {
+        val r = Random(4)
+        val wild = times(steady(20) + 0.45 + 2.8 + List(50) { r.nextDouble(0.35, 1.3) } + steady(20))
+        val x = trace(wild)
+        assertTrue(find(x).isNotEmpty(), "without the exclusion there would be spots")
+        val disturbed = listOf(((wild[19]) * rate).toInt()..(wild[73] * rate).toInt())
+        assertEquals(emptyList(), find(x, disturbed))
+    }
+
+    @Test fun `a gap of the recording is neither a pause nor a jump`() {
+        val x = trace(times(steady(60)))
+        for (i in 20 * rate until 30 * rate) x[i] = JournalContents.MISSING
+        assertEquals(emptyList(), find(x))
+    }
+
+    @Test fun `empty, short, flat and pure noise give nothing and do not fail`() {
+        val r = Random(3)
+        assertEquals(emptyList(), find(ShortArray(0)))
+        assertEquals(emptyList(), find(ShortArray(3) { 5 }))
+        assertEquals(emptyList(), find(ShortArray(60 * rate)))
+        assertEquals(emptyList(), find(ShortArray(60 * rate) { r.nextInt(-800, 801).toShort() }, listOf(0 until 60 * rate)))
+    }
+
+    @Test fun `spots are in the order of the recording and inside it`() {
+        val beats = times(steady(20) + 2.6 + steady(20) + 0.55 + 1.25 + steady(20))
+        val x = trace(beats)
+        val spots = find(x)
+        assertEquals(listOf(SpotKind.LONG_PAUSE, SpotKind.EARLY_BEAT), spots.map { it.kind }, spots.toString())
+        assertTrue(spots.all { it.start >= 0 && it.end <= x.size && it.start <= it.end })
+    }
+}
