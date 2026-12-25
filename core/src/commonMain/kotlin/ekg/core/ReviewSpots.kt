@@ -39,7 +39,7 @@ object ReviewSpots {
     /** The search as the apps use it: what cannot be read is left out and reported. */
     fun analyse(values: ShortArray, rate: Int, excluded: List<IntRange> = emptyList()): ReviewResult {
         val pattern = SignalQuality.pattern(values, rate) ?: return ReviewResult(false, emptyList(), emptyList())
-        val unreadable = unreadable(values, rate, pattern)
+        val unreadable = joined(unreadable(values, rate, pattern) + excluded)
         return ReviewResult(true, find(values, rate, unreadable), unreadable)
     }
 
@@ -62,8 +62,13 @@ object ReviewSpots {
             val bends = IntArray(rate - 2) { abs(w[it + 2] - 2 * w[it + 1] + w[it]) }.also { it.sort() }
             if (range < FLAT_UV || range > HUGE_UV || bends[bends.size / 2] > ContactMonitor.NOISE_UV) out.add(from until from + rate)
         }
+        return out
+    }
+
+    /** Sorted, overlapping and touching ranges made one. */
+    private fun joined(ranges: List<IntRange>): List<IntRange> {
         val joined = ArrayList<IntRange>()
-        for (r in out.sortedBy { it.first }) {
+        for (r in ranges.sortedBy { it.first }) {
             val last = joined.lastOrNull()
             if (last != null && r.first <= last.last + 1) joined[joined.size - 1] = last.first..maxOf(last.last, r.last)
             else joined.add(r)
