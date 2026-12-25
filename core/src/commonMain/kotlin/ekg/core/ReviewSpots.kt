@@ -20,15 +20,20 @@ object ReviewSpots {
     private const val EARLY_RATIO = 0.8
     private const val PAUSE_S = 2.0
     private const val IRREGULAR_S = 30.0
-    private const val IRREGULAR_STEP = 0.08 // successive intervals differ by more than this share of the median
-    private const val IRREGULAR_SHARE = 0.6
+    private const val IRREGULAR_STEP = 0.1 // successive intervals differ by more than this share of the median
+    private const val IRREGULAR_SHARE = 0.7
     private const val JUMP_BPM = 30.0
     private const val JUMP_BEATS = 5
     private const val JUMP_WITHIN_S = 12.0
     private const val MERGE_S = 20.0
+    private const val LOOK_BACK = 0.25
 
-    fun find(values: ShortArray, rate: Int, excluded: List<IntRange>): List<ReviewSpot> =
-        merge(findings(values, rate, excluded), (MERGE_S * rate).toInt())
+    fun find(values: ShortArray, rate: Int, excluded: List<IntRange>): List<ReviewSpot> {
+        val spots = merge(findings(values, rate, excluded), (MERGE_S * rate).toInt())
+        // inside a stretch of irregular rhythm "earlier than expected" adds nothing
+        val irregular = spots.filter { it.kind == SpotKind.IRREGULAR }
+        return spots.filterNot { s -> s.kind == SpotKind.EARLY_BEAT && irregular.any { s.start >= it.start && s.end <= it.end } }
+    }
 
     /** The single findings before those close together are merged into spots. */
     internal fun findings(values: ShortArray, rate: Int, excluded: List<IntRange>): List<ReviewSpot> {
@@ -88,16 +93,18 @@ object ReviewSpots {
             val i = candidates[k]
             val usual = if (rr.size < 3) rate else rr.takeLast(8).sorted()[minOf(rr.size, 8) / 2]
             val since = i - (beats.lastOrNull() ?: 0)
+            // the T wave of the beat before is not a beat
+            fun isWave(at: Int) = beats.isNotEmpty() && at - beats.last() < rate * 36 / 100 && energy[at] < 0.5 * energy[beats.last()]
             if (since > usual * 1.6) { // look back for a beat that was below the bar
                 val last = beats.lastOrNull() ?: -refractory
-                val missed = candidates.filter { it >= last + refractory && it <= i - refractory && energy[it] > maxOf(floor, level * 0.15) }
+                val missed = candidates
+                    .filter { it >= last + refractory && it <= i - refractory && energy[it] > maxOf(floor, level * LOOK_BACK) && !isWave(it) }
                     .maxByOrNull { energy[it] }
                 if (missed != null) { accept(missed); continue }
-                if (since > 3 * rate) level = maxOf(floor * 4, level * 0.7)
+                // nothing for this long: the signal has become weaker, not the heart silent
+                if (since > 8 * rate) level = maxOf(floor * 4, level * 0.7)
             }
-            val t = beats.lastOrNull()?.let { i - it } ?: rate
-            val isWave = t < rate * 36 / 100 && beats.isNotEmpty() && energy[i] < 0.5 * energy[beats.last()]
-            if (energy[i] > maxOf(floor, level * 0.33) && !isWave) accept(i)
+            if (energy[i] > maxOf(floor, level * 0.33) && !isWave(i)) accept(i)
             k++
         }
         // the sharpest point of each beat
@@ -126,11 +133,10 @@ object ReviewSpots {
     /** Interval k lies between beats k-1 and k. */
     private fun intervals(beats: IntArray) = List(maxOf(0, beats.size - 1)) { beats[it + 1] - beats[it] }
 
+    /** Expected is the mean of the eight intervals before. */
     internal fun early(beats: IntArray, rate: Int): List<ReviewSpot> {
         val rr = intervals(beats)
-        return (4 until rr.size).filter { rr[it] < EARLY_RATIO * median(rr.subList(maxOf(0, it - 8), it)) }
-            // in a run of strongly varying intervals "expected" means nothing
-            .filter { k -> !varies(rr.subList(maxOf(0, k - 9), maxOf(0, k - 1))) }
+        return (4 until rr.size).filter { rr[it] < EARLY_RATIO * rr.subList(maxOf(0, it - 8), it).average() }
             .map { ReviewSpot(SpotKind.EARLY_BEAT, beats[it + 1], beats[it + 1]) }
     }
 
