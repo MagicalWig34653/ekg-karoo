@@ -242,5 +242,7 @@ class ReviewSpotsTest {
         assertEquals(emptyList(), ReviewSpots.analyse(x, 130).spots)
         val spots = ReviewSpots.analyse(x.copyOfRange(0, 1450) + x.copyOfRange(1490, x.size), 130).spots
         assertEquals(listOf(SpotKind.EARLY_BEAT), spots.map { it.kind }, spots.toString())
+        // where it is: from the beat before the cut to the one that now comes too early
+        assertTrue(abs(spots[0].start - 1395) <= 10 && abs(spots[0].end - 1466) <= 10, spots.toString())
     }
 }
