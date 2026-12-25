@@ -27,7 +27,11 @@ object ReviewSpots {
     private const val JUMP_WITHIN_S = 12.0
     private const val MERGE_S = 20.0
 
-    fun find(values: ShortArray, rate: Int, excluded: List<IntRange>): List<ReviewSpot> {
+    fun find(values: ShortArray, rate: Int, excluded: List<IntRange>): List<ReviewSpot> =
+        merge(findings(values, rate, excluded), (MERGE_S * rate).toInt())
+
+    /** The single findings before those close together are merged into spots. */
+    internal fun findings(values: ShortArray, rate: Int, excluded: List<IntRange>): List<ReviewSpot> {
         val out = BooleanArray(values.size) { values[it] == JournalContents.MISSING }
         for (r in excluded) for (i in maxOf(0, r.first)..minOf(values.size - 1, r.last)) out[i] = true
         val spots = ArrayList<ReviewSpot>()
@@ -40,7 +44,7 @@ object ReviewSpots {
             spots += early(beats, rate) + pauses(beats, rate) + irregular(beats, rate) + jumps(beats, rate)
             from = to
         }
-        return merge(spots, (MERGE_S * rate).toInt())
+        return spots
     }
 
     /**
@@ -122,7 +126,7 @@ object ReviewSpots {
     /** Interval k lies between beats k-1 and k. */
     private fun intervals(beats: IntArray) = List(maxOf(0, beats.size - 1)) { beats[it + 1] - beats[it] }
 
-    private fun early(beats: IntArray, rate: Int): List<ReviewSpot> {
+    internal fun early(beats: IntArray, rate: Int): List<ReviewSpot> {
         val rr = intervals(beats)
         return (4 until rr.size).filter { rr[it] < EARLY_RATIO * median(rr.subList(maxOf(0, it - 8), it)) }
             // in a run of strongly varying intervals "expected" means nothing
@@ -130,7 +134,7 @@ object ReviewSpots {
             .map { ReviewSpot(SpotKind.EARLY_BEAT, beats[it + 1], beats[it + 1]) }
     }
 
-    private fun pauses(beats: IntArray, rate: Int) = intervals(beats).withIndex()
+    internal fun pauses(beats: IntArray, rate: Int) = intervals(beats).withIndex()
         .filter { it.value > PAUSE_S * rate }
         .map { ReviewSpot(SpotKind.LONG_PAUSE, beats[it.index], beats[it.index + 1]) }
 
@@ -140,7 +144,7 @@ object ReviewSpots {
         return (1 until rr.size).count { abs(rr[it] - rr[it - 1]) > step } >= IRREGULAR_SHARE * (rr.size - 1)
     }
 
-    private fun irregular(beats: IntArray, rate: Int): List<ReviewSpot> {
+    internal fun irregular(beats: IntArray, rate: Int): List<ReviewSpot> {
         val rr = intervals(beats)
         val window = (IRREGULAR_S * rate).toInt()
         val found = ArrayList<ReviewSpot>()
@@ -157,7 +161,7 @@ object ReviewSpots {
     }
 
     /** The median of five intervals against the five before: single early beats do not count as a jump. */
-    private fun jumps(beats: IntArray, rate: Int): List<ReviewSpot> {
+    internal fun jumps(beats: IntArray, rate: Int): List<ReviewSpot> {
         val rr = intervals(beats)
         val found = ArrayList<ReviewSpot>()
         var k = JUMP_BEATS
@@ -174,7 +178,7 @@ object ReviewSpots {
     }
 
     /** Findings of one kind that are close together are one spot. */
-    private fun merge(spots: List<ReviewSpot>, within: Int): List<ReviewSpot> {
+    internal fun merge(spots: List<ReviewSpot>, within: Int): List<ReviewSpot> {
         val out = ArrayList<ReviewSpot>()
         val last = HashMap<SpotKind, Int>()
         for (s in spots.sortedBy { it.start }) {
