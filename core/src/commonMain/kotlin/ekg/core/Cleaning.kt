@@ -1,6 +1,25 @@
 package ekg.core
 
-/** Stub. */
+import kotlin.math.roundToInt
+
+/**
+ * The "cleaned" copy of a recording for looking at it: baseline drift taken out, gently smoothed, disturbed stretches
+ * (see [SignalQuality.disturbed]) and gaps left empty. Nothing is filled in or made up, the raw values stay as they are,
+ * and the result is **not fit for any medical judgement**. It is never stored or exported.
+ */
 object Cleaning {
-    fun clean(values: ShortArray, rate: Int, disturbed: List<IntRange>): ShortArray = values.copyOf()
+    fun clean(values: ShortArray, rate: Int, disturbed: List<IntRange>): ShortArray {
+        val x = SignalQuality.withoutDrift(values, rate)
+        val out = ShortArray(values.size) { i ->
+            if (values[i] == JournalContents.MISSING) return@ShortArray JournalContents.MISSING
+            // weights 1-2-1; a missing neighbour is replaced by the value itself
+            val before = if (i > 0 && values[i - 1] != JournalContents.MISSING) x[i - 1] else x[i]
+            val after = if (i + 1 < values.size && values[i + 1] != JournalContents.MISSING) x[i + 1] else x[i]
+            ((before + 2 * x[i] + after) / 4).roundToInt().coerceIn(-32767, 32767).toShort()
+        }
+        for (range in disturbed) {
+            for (i in maxOf(0, range.first)..minOf(out.size - 1, range.last)) out[i] = JournalContents.MISSING
+        }
+        return out
+    }
 }
