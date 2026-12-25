@@ -26,6 +26,7 @@ class JournalException(msg: String) : Exception(msg)
  *   Typ 2  : Marker = Index i64 | Quelle u8
  *   Typ 255: Ende   = Grund u8
  * Lücken sind kein eigener Block, sondern ein Indexsprung zwischen zwei Werte-Blöcken.
+ *   Silence at the start is the index of the first block; silence at the end is an empty values block at the end index.
  */
 object JournalFormat {
     val MAGIC = byteArrayOf('E'.code.toByte(), 'K'.code.toByte(), 'G'.code.toByte(), 'J'.code.toByte())
@@ -35,6 +36,8 @@ object JournalFormat {
     const val T_MARKER = 2
     const val T_END = 255
     const val MAX_PAYLOAD = 1 shl 24
+    /** Missing signal at the start or the end of a recording counts as a gap from this long on (as "no signal"). */
+    const val SILENCE_SECONDS = 3
 
     fun crc(b: ByteArray, off: Int, len: Int): Int = Crc32.of(b, off, len)
 
@@ -158,7 +161,7 @@ object JournalReader {
         var pos = JournalFormat.HEADER_SIZE
         var reason: CloseReason? = null
         var status = JournalStatus.OPEN
-        var nextExpected = -1L
+        var nextExpected = 0L
         while (pos < b.size) {
             if (b.size - pos < 5) break // abgeschnitten
             val type = b[pos].toInt() and 0xFF
@@ -172,7 +175,12 @@ object JournalReader {
                     if (len < 8 || (len - 8) % 2 != 0) { status = JournalStatus.DAMAGED; break }
                     val first = b.longAt(pos + 5)
                     val vals = ShortArray((len - 8) / 2) { b.shortAt(pos + 13 + 2 * it) }
-                    if (nextExpected >= 0 && first > nextExpected) gaps += GapInfo(nextExpected, first)
+                    val silentBefore = samples.lastOrNull()?.values?.isEmpty() == true && gaps.isNotEmpty()
+                    val atStart = samples.isEmpty()
+                    if (first > nextExpected && (!atStart || first > JournalFormat.SILENCE_SECONDS.toLong() * rate)) {
+                        if (silentBefore) gaps[gaps.lastIndex] = GapInfo(gaps.last().afterIndex, first)
+                        else gaps += GapInfo(nextExpected, first)
+                    }
                     nextExpected = first + vals.size
                     samples += SampleBlock(first, vals)
                 }
