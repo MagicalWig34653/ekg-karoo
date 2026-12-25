@@ -6,6 +6,7 @@ import android.content.Intent
 import android.os.SystemClock
 import android.view.View
 import android.widget.RemoteViews
+import ekg.core.Format
 import ekg.core.ContactState
 import ekg.core.Field
 import ekg.core.FieldAction
@@ -110,14 +111,15 @@ object FieldView {
         val saving = recording && f.storageWarning == null
         for (id in listOf(R.id.line_saved, R.id.saved_row)) show(id, saving)
         // without a signal there is nothing to save; with a write error the warning above says it
-        text(R.id.saved, f.savedSteady?.removeSuffix(" gesichert")?.takeIf { it != f.savedSteady } ?: "noch nicht")
+        text(R.id.saved, f.savedIntervalSec?.let { "alle $it s" } ?: "noch nicht")
         text(R.id.saved_warn, "nichts, kein Signal".takeIf { f.savedSteady == null })
         if (f.savedSteady == null) show(R.id.saved, false)
-        text(R.id.gaps, f.gapText.takeIf { it == "keine" })
-        text(R.id.gaps_warn, f.gapText.takeIf { it != "keine" })
+        text(R.id.gaps, f.gapText.takeIf { f.gapCount == 0 })
+        text(R.id.gaps_warn, f.gapText.takeIf { f.gapCount > 0 })
         for (id in listOf(R.id.line_battery, R.id.battery_row)) show(id, recording)
         text(R.id.battery, f.batteryText)
-        text(R.id.markers, f.markerText.replace(" Marker", "").let { if (it == "0") "keine" else it })
+        val last = f.lastMarkerSec?.let { " · letzter bei ${Format.short(it)}" } ?: ""
+        text(R.id.markers, if (f.markerCount == 0) "keine" else "${f.markerCount}$last")
     }
 
     /** Runs in the Karoo by itself, so the field needs no new drawing every second. */

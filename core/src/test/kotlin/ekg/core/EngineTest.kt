@@ -111,6 +111,30 @@ class EngineTest {
         assertEquals("1 Marker · letzter bei 1:05", e.field().markerText)
     }
 
+    @Test fun `gaps, markers and the saving interval are values, not only sentences`() {
+        val e = engine()
+        e.rideState(Ride.RECORDING); e.run(3)
+        assertNull(e.field().savedIntervalSec) // nothing on the disk yet
+        e.run(62)
+        e.field().let {
+            assertEquals(5, it.savedIntervalSec)
+            assertEquals(0, it.gapCount)
+            assertEquals(0, it.markerCount)
+            assertNull(it.lastMarkerSec)
+        }
+        assertTrue(e.marker(MarkerSource.FIELD_TAP))
+        assertEquals(1, e.field().markerCount)
+        assertEquals(65.0, e.field().lastMarkerSec!!, 1.0)
+    }
+
+    @Test fun `a running outage counts as a gap and saves nothing`() {
+        outages = listOf(20_000L..60_000L)
+        val e = engine()
+        e.rideState(Ride.RECORDING); e.run(32)
+        assertEquals(1, e.field().gapCount)
+        assertNull(e.field().savedIntervalSec)
+    }
+
     @Test fun `manual mode - the ride start does not record, START does`() {
         settings = Settings(startMode = StartMode.MANUAL)
         val e = engine()
