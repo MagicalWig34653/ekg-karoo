@@ -51,6 +51,8 @@ class EkgEngine(
     private val freeBytes: () -> Long,
     private val strapName: () -> String,
     private val sampleRateHz: Int = 130,
+    /** false: the app calls [RecordingStore.recover] itself, beside its main thread. */
+    recoverOnStart: Boolean = true,
 ) {
     val store = RecordingStore(dir)
     private lateinit var session: RecordingSession
@@ -72,7 +74,7 @@ class EkgEngine(
 
     init {
         dir.makeDirs()
-        store.recoverAll()
+        if (recoverOnStart) store.recoverAll()
         reset()
     }
 

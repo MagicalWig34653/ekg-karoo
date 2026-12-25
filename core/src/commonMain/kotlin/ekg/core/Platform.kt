@@ -34,13 +34,13 @@ internal expect class AppendFile(file: PlatformFile) {
 
 internal expect fun sha256Hex(bytes: ByteArray): String
 
-/** Auf der JVM eine Sperre, auf dem iPhone läuft alles im Haupt-Thread. */
+/** A lock, reentrant. On the iPhone one for all: the list is read beside the main thread. */
 internal expect fun <T> locked(lock: Any, block: () -> T): T
 
 /** Bytes der MIT-BIH-Beispielaufnahme (Herkunft: QUELLE.md). */
 internal expect fun mitbihBytes(): ByteArray
 
-/** `@Synchronized` auf der JVM; auf dem iPhone ohne Wirkung (dort nur Haupt-Thread). */
+/** `@Synchronized` on the JVM; no effect on the iPhone (the engine lives on the main thread there). */
 @OptIn(ExperimentalMultiplatform::class)
 @OptionalExpectation
 @Target(AnnotationTarget.FUNCTION, AnnotationTarget.PROPERTY_GETTER)
