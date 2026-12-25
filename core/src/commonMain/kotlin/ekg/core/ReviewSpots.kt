@@ -32,6 +32,7 @@ object ReviewSpots {
     private const val LOOK_BACK = 0.25
     private const val DISTURBED_S = 3.0
     private const val FLAT_UV = 40
+    private const val HUGE_UV = 12_000
     /** Two intervals that add up to the expected one, within this share: an extra deflection, the rhythm went on. */
     private const val EXTRA = 0.1
 
@@ -47,7 +48,8 @@ object ReviewSpots {
 
     /**
      * Stretches in which nothing is searched: disturbed by the signal check for three seconds or longer (shorter ones
-     * are mostly single beats of another shape, which are what is looked for), flat (no contact) or full of noise.
+     * are mostly single beats of another shape, which are what is looked for), flat (no contact), full of noise or far
+     * larger than a heartbeat (overdriven).
      */
     private fun unreadable(values: ShortArray, rate: Int, pattern: BeatPattern): List<IntRange> {
         val out = SignalQuality.disturbed(values, rate, pattern, quietPauses = false)
@@ -56,9 +58,9 @@ object ReviewSpots {
         for (from in 0..values.size - rate step step) {
             val w = values.copyOfRange(from, from + rate)
             if (w.any { it == JournalContents.MISSING }) continue
-            val flat = w.max() - w.min() < FLAT_UV
+            val range = w.max() - w.min()
             val bends = IntArray(rate - 2) { abs(w[it + 2] - 2 * w[it + 1] + w[it]) }.also { it.sort() }
-            if (flat || bends[bends.size / 2] > ContactMonitor.NOISE_UV) out.add(from until from + rate)
+            if (range < FLAT_UV || range > HUGE_UV || bends[bends.size / 2] > ContactMonitor.NOISE_UV) out.add(from until from + rate)
         }
         val joined = ArrayList<IntRange>()
         for (r in out.sortedBy { it.first }) {
@@ -189,7 +191,8 @@ object ReviewSpots {
             val before = rr.subList(maxOf(0, k - 8), k).filter { it <= PAUSE_S * rate }
             if (before.size < 4) return@filter false
             val expected = before.average()
-            val split = k + 1 < rr.size && abs(rr[k] + rr[k + 1] - expected) <= EXTRA * expected
+            fun whole(sum: Int) = abs(sum - expected) <= EXTRA * expected
+            val split = whole(rr[k - 1] + rr[k]) || k + 1 < rr.size && whole(rr[k] + rr[k + 1])
             rr[k] < EARLY_RATIO * expected && !split
         }.map { ReviewSpot(SpotKind.EARLY_BEAT, beats[it + 1], beats[it + 1]) }
     }
