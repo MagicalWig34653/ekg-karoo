@@ -68,41 +68,59 @@ object SignalQuality {
 
     /** Disturbed stretches as sample ranges, sorted and apart. Missing values (gaps) are not counted as disturbed. */
     fun disturbed(values: ShortArray, rate: Int, pattern: BeatPattern): List<IntRange> {
-        if (values.isEmpty()) return emptyList()
         val x = withoutDrift(values, rate)
         val beats = beats(x, rate, pattern)
-        val marked = BooleanArray(x.size)
-        val ownBefore = samples(OWN_BEFORE, rate)
-        val ownAfter = samples(OWN_AFTER, rate)
-        val distances = ArrayList<Int>()
-        // the stretches between good beats, including the ones before the first and after the last
-        for (i in 0..beats.size) {
-            val left = if (i == 0) null else beats[i - 1]
-            val right = if (i == beats.size) null else beats[i]
-            val from = if (left == null) 0 else min(x.size, left + ownAfter)
-            val to = if (right == null) x.size else max(0, right - ownBefore)
-            val distance = (right ?: x.size) - (left ?: 0)
-            val usual = if (distances.isEmpty()) samples(1.0, rate) else distances.sorted()[distances.size / 2]
-            val limit = min(samples(MAX_RR, rate), (usual * MISSED_BEAT).roundToInt())
-            val tooLong = distance > limit
-            val noisy = to > from && swing(x, values, from, to) > NOISE_BETWEEN * pattern.swing
-            if (tooLong || noisy) for (k in from until max(from, to)) marked[k] = true
-            if (left != null && right != null && !tooLong) {
-                distances.add(distance)
-                if (distances.size > PATTERN_BEATS) distances.removeAt(0)
-            }
-        }
         val ranges = ArrayList<IntRange>()
-        var start = -1
-        for (i in 0..x.size) {
-            val on = i < x.size && marked[i] && values[i] != JournalContents.MISSING
-            if (on && start < 0) start = i
-            if (!on && start >= 0) {
-                ranges.add(start until i)
-                start = -1
+        val distances = ArrayList<Int>() // the last few beat distances, to know how fast the heart beats here
+        var next = 0 // index into beats
+        for (part in parts(values)) {
+            val inside = ArrayList<Int>()
+            while (next < beats.size && beats[next] <= part.last) {
+                if (beats[next] >= part.first) inside.add(beats[next])
+                next++
+            }
+            // the stretches between good beats, including the ones before the first and after the last
+            var end = part.first // no range may start before this: the previous one reaches up to here
+            for (i in 0..inside.size) {
+                val left = inside.getOrNull(i - 1)
+                val right = inside.getOrNull(i)
+                val from = max(end, if (left == null) part.first else left + samples(OWN_AFTER, rate))
+                val to = if (right == null) part.last + 1 else right - samples(OWN_BEFORE, rate)
+                val distance = (right ?: (part.last + 1)) - (left ?: part.first)
+                val usual = if (distances.isEmpty()) samples(1.0, rate) else distances.sorted()[distances.size / 2]
+                val tooLong = distance > min(samples(MAX_RR, rate), (usual * MISSED_BEAT).roundToInt())
+                if (left != null && right != null && !tooLong) {
+                    distances.add(distance)
+                    if (distances.size > PATTERN_BEATS) distances.removeAt(0)
+                }
+                if (to <= from) continue
+                // a beat cut off at the edge of a part cannot match: the edge alone never counts as noise
+                val noisy = swing(x, if (left == null) from + pattern.shape.size else from,
+                    if (right == null) to - pattern.shape.size else to) > NOISE_BETWEEN * pattern.swing
+                if (!tooLong && !noisy) continue
+                val joins = ranges.isNotEmpty() && ranges.last().last + 1 >= from
+                if (joins) ranges[ranges.size - 1] = ranges.last().first until to else ranges.add(from until to)
+                end = to
             }
         }
         return ranges
+    }
+
+    /** The stretches of [values] without gaps. */
+    private fun parts(values: ShortArray): List<IntRange> {
+        val parts = ArrayList<IntRange>()
+        var from = 0
+        while (from < values.size) {
+            if (values[from] == JournalContents.MISSING) {
+                from++
+                continue
+            }
+            var to = from
+            while (to < values.size && values[to] != JournalContents.MISSING) to++
+            parts.add(from until to)
+            from = to
+        }
+        return parts
     }
 
     /** R peaks whose surroundings look like the pattern, sorted. */
@@ -164,15 +182,14 @@ object SignalQuality {
         return picked
     }
 
-    private fun swing(x: FloatArray, values: ShortArray, from: Int, to: Int): Float {
-        var lo = 0f
-        var hi = 0f
-        var seen = false
+    /** Peak to peak of `x[from until to]`, 0 for an empty stretch. */
+    private fun swing(x: FloatArray, from: Int, to: Int): Float {
+        if (to <= from) return 0f
+        var lo = x[from]
+        var hi = x[from]
         for (i in from until to) {
-            if (values[i] == JournalContents.MISSING) continue
-            if (!seen || x[i] < lo) lo = x[i]
-            if (!seen || x[i] > hi) hi = x[i]
-            seen = true
+            lo = min(lo, x[i])
+            hi = max(hi, x[i])
         }
         return hi - lo
     }
@@ -214,18 +231,10 @@ object SignalQuality {
      */
     internal fun withoutDrift(values: ShortArray, rate: Int): FloatArray {
         val x = FloatArray(values.size)
-        var from = 0
-        while (from < values.size) {
-            if (values[from] == JournalContents.MISSING) {
-                from++
-                continue
-            }
-            var to = from
-            while (to < values.size && values[to] != JournalContents.MISSING) to++
-            val part = FloatArray(to - from) { values[from + it].toFloat() }
+        for (range in parts(values)) {
+            val part = FloatArray(range.last - range.first + 1) { values[range.first + it].toFloat() }
             val baseline = runningMedian(runningMedian(part, samples(0.1, rate)), samples(0.3, rate))
-            for (i in part.indices) x[from + i] = part[i] - baseline[i]
-            from = to
+            for (i in part.indices) x[range.first + i] = part[i] - baseline[i]
         }
         return x
     }
