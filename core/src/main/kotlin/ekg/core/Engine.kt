@@ -26,6 +26,13 @@ data class Field(
     val resumeMs: Long? = null,
     val gapText: String = "keine",
     val markerText: String = "0 Marker",
+    /** Gaps in [gapText], a running outage included. */
+    val gapCount: Int = 0,
+    val markerCount: Int = 0,
+    /** Time of the last marker since the start, null without one. */
+    val lastMarkerSec: Double? = null,
+    /** How often the recording reaches the disk, null while nothing is there yet or saving is in trouble. */
+    val savedIntervalSec: Int? = null,
     val batteryText: String = "unbekannt",
     val storageWarning: String? = null,
     val actions: List<FieldAction> = emptyList(),
@@ -70,6 +77,7 @@ class EkgEngine(
 ) {
     private companion object {
         const val RETRY_MS = 5_000L
+        const val SAVE_INTERVAL_SEC = 5
         /** Ride paused and strap missing for this long: the recording rests. */
         const val REST_AFTER_MS = 30 * 60_000L
     }
@@ -300,7 +308,7 @@ class EkgEngine(
             else -> null
         }
         val saved = if (savedSeen > 0) "gesichert vor ${(clock() - savedAt) / 1000} s" else "gesichert wird schon"
-        val steady = if (stats.writeError || silent > 0) null else if (savedSeen > 0) "alle 5 s gesichert" else saved
+        val steady = if (stats.writeError || silent > 0) null else if (savedSeen > 0) "alle $SAVE_INTERVAL_SEC s gesichert" else saved
         val title = "REC ${Format.duration(elapsed())}"
         strapAdapter.batteryPercent?.let { lastBattery = it }
         // without a link never show the old value as the current one
@@ -312,7 +320,9 @@ class EkgEngine(
         val running = listOf(FieldAction.STOP, FieldAction.MARKER)
         val base = Field(FieldKind.RUNNING, title, "", contact = pipeline.contact.state(), savedText = saved,
             savedSteady = steady, elapsedMs = (elapsed() * 1000).toLong(),
-            gapText = gapText, markerText = markerText, storageWarning = warning, batteryText = battery, actions = running)
+            gapText = gapText, markerText = markerText, gapCount = gaps, markerCount = stats.markerCount,
+            lastMarkerSec = session.lastMarker?.let { it.atMs / 1000.0 },
+            savedIntervalSec = SAVE_INTERVAL_SEC.takeIf { steady != null && savedSeen > 0 }, storageWarning = warning, batteryText = battery, actions = running)
 
         return when {
             session.state == SessionState.STOPPED_RESUMABLE -> base.copy(

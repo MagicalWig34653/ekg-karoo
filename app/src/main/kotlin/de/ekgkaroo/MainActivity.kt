@@ -847,7 +847,7 @@ class MainActivity : Activity() {
             val split = maxOf(0, both.samples.size - n)
             older.show(ekg.core.Strip(both.samples.copyOfRange(0, split), both.markers.filter { it.first < split }))
             newer.show(ekg.core.Strip(both.samples.copyOfRange(split, both.samples.size), both.markers.filter { it.first >= split }.map { (at, i) -> at - split to i }))
-            values.text = "${newer.scaleLabel()} · Lücken: ${f.gapText} · ${f.markerText.substringBefore(" · ")}"
+            values.text = "${newer.scaleLabel()} · Lücken: ${f.gapText} · ${f.markerCount} Marker"
             keys.visibility = if (FieldAction.MARKER in f.actions) View.VISIBLE else View.GONE
             stop.text = if (armed) "■ Ja, stoppen" else "■ STOPP"
             val room = stop.layoutParams as LinearLayout.LayoutParams
