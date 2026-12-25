@@ -249,7 +249,8 @@ object SignalQuality {
             out[i] = window[half]
             val leaving = at(i - half)
             val entering = at(i + half + 1)
-            var k = window.binarySearch(leaving)
+            var k = 0 // where the leaving value sits (binarySearch for arrays exists on the JVM only)
+            while (window[k] < leaving) k++
             while (k + 1 < window.size && window[k + 1] < entering) {
                 window[k] = window[k + 1]
                 k++
