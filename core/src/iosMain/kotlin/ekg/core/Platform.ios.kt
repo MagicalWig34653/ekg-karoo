@@ -21,6 +21,7 @@ import platform.CoreCrypto.CC_SHA256
 import platform.CoreCrypto.CC_SHA256_DIGEST_LENGTH
 import platform.Foundation.NSBundle
 import platform.Foundation.NSFileManager
+import platform.Foundation.NSRecursiveLock
 import platform.posix.O_CREAT
 import platform.posix.O_RDONLY
 import platform.posix.O_RDWR
@@ -142,7 +143,12 @@ internal actual fun sha256Hex(bytes: ByteArray): String = memScoped {
     (0 until CC_SHA256_DIGEST_LENGTH).joinToString("") { out[it].toString(16).padStart(2, '0') }
 }
 
-internal actual fun <T> locked(lock: Any, block: () -> T): T = block()
+private val sharedLock = NSRecursiveLock()
+
+internal actual fun <T> locked(lock: Any, block: () -> T): T {
+    sharedLock.lock()
+    try { return block() } finally { sharedLock.unlock() }
+}
 
 internal actual fun mitbihBytes(): ByteArray {
     val path = NSBundle.mainBundle.pathForResource("mitbih-100", "i16") ?: throw IOException("mitbih-100.i16 fehlt in der App")
