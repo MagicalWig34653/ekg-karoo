@@ -306,6 +306,20 @@ class HandoverE2eTest : ScreenTest() {
         finish(a)
     }
 
+    /** When the Wi-Fi goes, its address is gone before Android says so: no code can be made, and then there is no Wi-Fi. */
+    @Test fun e2_wifiGoneWhileNoCode() {
+        app.transfer.testNet = LocalNet(InetAddress.getByName("192.0.2.1") as Inet4Address, 24) // not an address of this device
+        val a = start("settings")
+        tap("iPhone koppeln")
+        see("Kein Code möglich")
+        app.transfer.testNet = null
+        shell("svc wifi disable")
+        see("Der Karoo ist mit keinem WLAN verbunden", 40_000)
+        shell("svc wifi enable")
+        see("nur einmal nötig", 60_000) // by itself
+        finish(a)
+    }
+
     @Test fun f_notWhileRecording() {
         record(System.currentTimeMillis() - day, 60)
         val ride = all().single()

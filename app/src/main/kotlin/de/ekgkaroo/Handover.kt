@@ -90,6 +90,8 @@ class Handover(private val app: App, val id: String?, private val changed: (Bool
     /** About twice a second while the page is there. */
     fun tick() {
         if (step == Step.NO_WIFI && app.transfer.hasWifi || step == Step.RECORDING && !app.transfer.busy) ask()
+        // a Wi-Fi that goes loses its address before Android reports it, and no code can be made just then
+        if (step == Step.FAILED && !app.transfer.hasWifi) go(Step.NO_WIFI)
         if (step == Step.SENDING && SystemClock.elapsedRealtime() - heardMs > if (hungUp) BACK_MS else SILENT_MS) broken()
     }
 
