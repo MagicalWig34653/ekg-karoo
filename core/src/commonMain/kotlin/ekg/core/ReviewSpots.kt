@@ -1,12 +1,191 @@
 package ekg.core
 
+import kotlin.math.abs
+import kotlin.math.roundToInt
+import kotlin.math.sqrt
+
 enum class SpotKind { EARLY_BEAT, LONG_PAUSE, IRREGULAR, PULSE_JUMP }
 
 /** A place worth looking at: sample indices [start]..[end], [count] findings of this kind merged into it. */
 data class ReviewSpot(val kind: SpotKind, val start: Int, val end: Int, val count: Int = 1)
 
-/** Stub. */
+/**
+ * Searches a single-lead trace for places worth looking at. It only compares the times of the beats; it names what
+ * can be seen in the trace and judges nothing. No medical device: it raises false alarms and it misses things.
+ *
+ * Disturbed stretches and gaps cut the recording into pieces. Every rule looks only at beats of one piece, so
+ * nothing inside a disturbed stretch, and no interval across one, can raise a spot.
+ */
 object ReviewSpots {
-    fun beats(values: ShortArray, rate: Int): IntArray = IntArray(0)
-    fun find(values: ShortArray, rate: Int, excluded: List<IntRange>): List<ReviewSpot> = emptyList()
+    private const val EARLY_RATIO = 0.8
+    private const val PAUSE_S = 2.0
+    private const val IRREGULAR_S = 30.0
+    private const val IRREGULAR_STEP = 0.08 // successive intervals differ by more than this share of the median
+    private const val IRREGULAR_SHARE = 0.6
+    private const val JUMP_BPM = 30.0
+    private const val JUMP_BEATS = 5
+    private const val JUMP_WITHIN_S = 12.0
+    private const val MERGE_S = 20.0
+
+    fun find(values: ShortArray, rate: Int, excluded: List<IntRange>): List<ReviewSpot> {
+        val out = BooleanArray(values.size) { values[it] == JournalContents.MISSING }
+        for (r in excluded) for (i in maxOf(0, r.first)..minOf(values.size - 1, r.last)) out[i] = true
+        val spots = ArrayList<ReviewSpot>()
+        var from = 0
+        while (from < values.size) {
+            if (out[from]) { from++; continue }
+            var to = from
+            while (to < values.size && !out[to]) to++
+            val beats = beats(values.copyOfRange(from, to), rate).map { it + from }.toIntArray()
+            spots += early(beats, rate) + pauses(beats, rate) + irregular(beats, rate) + jumps(beats, rate)
+            from = to
+        }
+        return merge(spots, (MERGE_S * rate).toInt())
+    }
+
+    /**
+     * Positions of the beats (QRS complexes). Band pass of about 5 to 20 Hz, slope, mean over 120 ms; a peak counts
+     * if it reaches a third of the recent beats. After a long silence it looks back with a lower bar, so that a
+     * single small beat does not read as a pause.
+     */
+    fun beats(values: ShortArray, rate: Int): IntArray {
+        val n = values.size
+        if (n < rate) return IntArray(0)
+        val high = DoubleArray(n)
+        val wide = mean(DoubleArray(n) { values[it].toDouble() }, rate / 5)
+        for (i in 0 until n) high[i] = values[i] - wide[i]
+        val band = mean(high, maxOf(1, rate / 40))
+        val slope = DoubleArray(n) { if (it < 2 || it >= n - 2) 0.0 else abs(band[it + 2] - band[it - 2]) }
+        val energy = mean(slope, maxOf(1, rate * 12 / 100))
+
+        val refractory = rate / 4
+        val candidates = ArrayList<Int>()
+        for (i in 1 until n - 1) {
+            if (energy[i] <= 0 || energy[i] < energy[i - 1] || energy[i] < energy[i + 1]) continue
+            val last = candidates.lastOrNull()
+            if (last == null || i - last >= refractory) candidates += i
+            else if (energy[i] > energy[last]) candidates[candidates.size - 1] = i
+        }
+        if (candidates.isEmpty()) return IntArray(0)
+
+        // start level: median of the largest peak of each 2 s
+        val tops = candidates.groupBy { it / (2 * rate) }.values.map { g -> g.maxOf { energy[it] } }.sorted()
+        var level = tops[tops.size / 2]
+        val floor = level * 0.08
+        val beats = ArrayList<Int>()
+        val rr = ArrayList<Int>()
+        fun accept(i: Int) {
+            beats.lastOrNull()?.let { rr += i - it }
+            beats += i
+            level = 0.875 * level + 0.125 * minOf(energy[i], 2 * level)
+        }
+        var k = 0
+        while (k < candidates.size) {
+            val i = candidates[k]
+            val usual = if (rr.size < 3) rate else rr.takeLast(8).sorted()[minOf(rr.size, 8) / 2]
+            val since = i - (beats.lastOrNull() ?: 0)
+            if (since > usual * 1.6) { // look back for a beat that was below the bar
+                val last = beats.lastOrNull() ?: -refractory
+                val missed = candidates.filter { it >= last + refractory && it <= i - refractory && energy[it] > maxOf(floor, level * 0.15) }
+                    .maxByOrNull { energy[it] }
+                if (missed != null) { accept(missed); continue }
+                if (since > 3 * rate) level = maxOf(floor * 4, level * 0.7)
+            }
+            val t = beats.lastOrNull()?.let { i - it } ?: rate
+            val isWave = t < rate * 36 / 100 && beats.isNotEmpty() && energy[i] < 0.5 * energy[beats.last()]
+            if (energy[i] > maxOf(floor, level * 0.33) && !isWave) accept(i)
+            k++
+        }
+        // the sharpest point of each beat
+        val reach = rate * 8 / 100
+        return IntArray(beats.size) { b ->
+            var best = beats[b]
+            for (i in maxOf(0, beats[b] - reach)..minOf(n - 1, beats[b] + reach)) if (abs(high[i]) > abs(high[best])) best = i
+            best
+        }
+    }
+
+    /** Centred moving mean over about [width] values. */
+    private fun mean(x: DoubleArray, width: Int): DoubleArray {
+        val sum = DoubleArray(x.size + 1)
+        for (i in x.indices) sum[i + 1] = sum[i] + x[i]
+        val half = width / 2
+        return DoubleArray(x.size) {
+            val a = maxOf(0, it - half)
+            val b = minOf(x.size, it + half + 1)
+            (sum[b] - sum[a]) / (b - a)
+        }
+    }
+
+    private fun median(values: List<Int>): Double = values.sorted().let { (it[(it.size - 1) / 2] + it[it.size / 2]) / 2.0 }
+
+    /** Interval k lies between beats k-1 and k. */
+    private fun intervals(beats: IntArray) = List(maxOf(0, beats.size - 1)) { beats[it + 1] - beats[it] }
+
+    private fun early(beats: IntArray, rate: Int): List<ReviewSpot> {
+        val rr = intervals(beats)
+        return (4 until rr.size).filter { rr[it] < EARLY_RATIO * median(rr.subList(maxOf(0, it - 8), it)) }
+            // in a run of strongly varying intervals "expected" means nothing
+            .filter { k -> !varies(rr.subList(maxOf(0, k - 9), maxOf(0, k - 1))) }
+            .map { ReviewSpot(SpotKind.EARLY_BEAT, beats[it + 1], beats[it + 1]) }
+    }
+
+    private fun pauses(beats: IntArray, rate: Int) = intervals(beats).withIndex()
+        .filter { it.value > PAUSE_S * rate }
+        .map { ReviewSpot(SpotKind.LONG_PAUSE, beats[it.index], beats[it.index + 1]) }
+
+    private fun varies(rr: List<Int>): Boolean {
+        if (rr.size < 6) return false
+        val step = IRREGULAR_STEP * median(rr)
+        return (1 until rr.size).count { abs(rr[it] - rr[it - 1]) > step } >= IRREGULAR_SHARE * (rr.size - 1)
+    }
+
+    private fun irregular(beats: IntArray, rate: Int): List<ReviewSpot> {
+        val rr = intervals(beats)
+        val window = (IRREGULAR_S * rate).toInt()
+        val found = ArrayList<ReviewSpot>()
+        var end = 0
+        for (start in rr.indices) {
+            while (end < beats.size - 1 && beats[end] - beats[start] < window) end++
+            if (beats[end] - beats[start] < window) break
+            if (!varies(rr.subList(start, end))) continue
+            val last = found.lastOrNull()
+            if (last != null && beats[start] <= last.end) found[found.size - 1] = last.copy(end = beats[end])
+            else found += ReviewSpot(SpotKind.IRREGULAR, beats[start], beats[end])
+        }
+        return found
+    }
+
+    /** The median of five intervals against the five before: single early beats do not count as a jump. */
+    private fun jumps(beats: IntArray, rate: Int): List<ReviewSpot> {
+        val rr = intervals(beats)
+        val found = ArrayList<ReviewSpot>()
+        var k = JUMP_BEATS
+        while (k + JUMP_BEATS <= rr.size) {
+            val before = 60.0 * rate / median(rr.subList(k - JUMP_BEATS, k))
+            val after = 60.0 * rate / median(rr.subList(k, k + JUMP_BEATS))
+            val span = (beats[k + JUMP_BEATS] - beats[k - JUMP_BEATS]).toDouble() / rate
+            if (abs(after - before) > JUMP_BPM && span <= JUMP_WITHIN_S && !varies(rr.subList(k - JUMP_BEATS, k + JUMP_BEATS))) {
+                found += ReviewSpot(SpotKind.PULSE_JUMP, beats[k], beats[k + JUMP_BEATS])
+                k += 2 * JUMP_BEATS
+            } else k++
+        }
+        return found
+    }
+
+    /** Findings of one kind that are close together are one spot. */
+    private fun merge(spots: List<ReviewSpot>, within: Int): List<ReviewSpot> {
+        val out = ArrayList<ReviewSpot>()
+        val last = HashMap<SpotKind, Int>()
+        for (s in spots.sortedBy { it.start }) {
+            val at = last[s.kind]
+            if (at != null && s.start - out[at].end <= within) {
+                out[at] = out[at].copy(end = maxOf(out[at].end, s.end), count = out[at].count + s.count)
+            } else {
+                last[s.kind] = out.size
+                out += s
+            }
+        }
+        return out
+    }
 }
