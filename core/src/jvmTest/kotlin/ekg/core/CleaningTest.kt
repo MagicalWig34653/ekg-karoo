@@ -71,4 +71,39 @@ class CleaningTest {
         val x = ShortArray(rate * 5) { if (r.nextBoolean()) 32767 else -32767 }
         assertTrue(Cleaning.clean(x, rate, emptyList()).none { it == gap })
     }
+
+    @Test fun `the view brings beats, disturbed stretches and the cleaned copy together`() {
+        val x = ecg()
+        val r = Random(5)
+        for (i in 10 * rate until 14 * rate) x[i] = (x[i] + r.nextInt(-700, 701)).toShort()
+        val view = assertNotNull(Cleaning.view(x, rate))
+        assertTrue(view.disturbed.any { 12 * rate in it }, "${view.disturbed}")
+        assertTrue(view.disturbed.all { range -> range.all { view.values[it] == gap } })
+        assertTrue(view.beats.none { b -> view.disturbed.any { b in it } }, "a beat inside a disturbed stretch")
+        // 66 bpm, 26 readable seconds
+        assertTrue(view.beats.size in 24..30, "${view.beats.size} beats")
+        for (b in view.beats) assertTrue(x[b] > 700, "beat $b is not on an R peak: ${x[b]}")
+    }
+
+    @Test fun `no view without a quiet stretch to learn from`() {
+        val r = Random(3)
+        assertNull(Cleaning.view(ShortArray(30 * rate) { r.nextInt(-900, 901).toShort() }, rate))
+    }
+
+    @Test fun `a short window works with the pattern learned before`() {
+        val x = ecg()
+        val short = x.copyOfRange(0, 3 * rate)
+        assertNull(Cleaning.view(short, rate))
+        val view = assertNotNull(Cleaning.view(short, rate, assertNotNull(Cleaning.view(x, rate)).pattern))
+        assertTrue(view.beats.size in 2..4, "${view.beats}")
+    }
+
+    @Test fun `the simulator can shake the strap now and then`() {
+        val x = EcgSimulator(11, rate, 66, shaken = true).next(40 * rate)
+        val view = assertNotNull(Cleaning.view(x, rate))
+        fun share(from: Int, to: Int) =
+            (from * rate until to * rate).count { i -> view.disturbed.any { i in it } }.toDouble() / ((to - from) * rate)
+        assertTrue(share(13, 16) > 0.9 && share(33, 36) > 0.9, "${view.disturbed}")
+        assertTrue(share(1, 10) < 0.02 && share(19, 30) < 0.02, "${view.disturbed}")
+    }
 }

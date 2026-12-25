@@ -18,6 +18,8 @@ class EcgSimulator(
     private val bpm: Int = 60,
     private val noiseUv: Double = 15.0,
     private val bpmVariation: Double = 0.04,
+    /** Muscle noise from second 12 to 17 of every 20, to try the detection of disturbed stretches. */
+    private val shaken: Boolean = false,
 ) : SampleSource {
     /** Index des nächsten Werts. */
     override var position: Long = 0

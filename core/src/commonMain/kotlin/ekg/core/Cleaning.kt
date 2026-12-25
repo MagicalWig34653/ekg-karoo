@@ -8,6 +8,8 @@ import kotlin.math.roundToInt
  * and the result is **not fit for any medical judgement**. It is never stored or exported.
  */
 object Cleaning {
+    fun view(values: ShortArray, rate: Int, known: BeatPattern? = null): CleanedSignal? = null
+
     fun clean(values: ShortArray, rate: Int, disturbed: List<IntRange>): ShortArray {
         val x = SignalQuality.withoutDrift(values, rate)
         val out = ShortArray(values.size) { i ->
@@ -23,3 +25,11 @@ object Cleaning {
         return out
     }
 }
+
+/** What the cleaned view shows: [values] is the cleaned copy, [beats] are the recognised R peaks. Indices count samples. */
+class CleanedSignal(
+    val values: ShortArray,
+    val disturbed: List<IntRange>,
+    val beats: List<Int>,
+    val pattern: BeatPattern,
+)
