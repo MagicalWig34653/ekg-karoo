@@ -81,9 +81,22 @@ class MainActivity : Activity() {
     private val ticker = object : Runnable {
         override fun run() {
             handover?.tick()
+            bluetoothTick()
             if (screen == "curve" || handover != null) live?.invoke()
             handler.postDelayed(this, 500)
         }
+    }
+
+    /** 0 = on, 1 = the Karoo has just been asked for it, 2 = off all the same. */
+    private fun radio() = if (app.radioOn) 0 else if (app.bluetooth.switchingOn) 1 else 2
+    private var shownRadio = 0
+
+    /** The strap page goes on by itself as soon as Bluetooth is there. */
+    private fun bluetoothTick() {
+        if (!app.radioOn) app.bluetooth.stillOff()
+        if (screen != "strap" || !app.prefs.noticeAccepted || radio() == shownRadio) return
+        search.leave()
+        follow()
     }
 
     override fun onCreate(state: Bundle?) {
@@ -117,6 +130,7 @@ class MainActivity : Activity() {
     override fun onStop() {
         if (app.transfer.onEvent === transferred) app.transfer.onEvent = null // or the page that has come instead
         app.transfer.appOpen(this, false)
+        app.searchPage(false)
         super.onStop()
     }
 
@@ -190,6 +204,7 @@ class MainActivity : Activity() {
         val y = if (shown == screen) scroller?.scrollY ?: 0 else 0
         shown = screen
         live = null
+        app.searchPage(app.prefs.noticeAccepted && screen == "strap")
         if (screen == "contact" || screen == "curve") app.addViewer(looking) else app.removeViewer(looking)
         if (app.prefs.noticeAccepted && screen == "curve") { setContentView(curve()); live?.invoke(); return }
         val page = column(this).apply { setPadding(dp(10), dp(10), dp(10), dp(14)) }
@@ -600,11 +615,16 @@ class MainActivity : Activity() {
             text("Während der Aufzeichnung bleibt der Gurt: ${app.strapName}.", top = 6)
             return
         }
+        shownRadio = radio()
         when {
-            !search.radioOn -> sheet(R.drawable.paper_warn) {
+            shownRadio == 1 -> sheet {
+                text("Bluetooth wird eingeschaltet …", 15f, bold = true)
+                text("Einen Moment, es geht von selbst weiter.", top = 4)
+            }
+            shownRadio == 2 -> sheet(R.drawable.paper_warn) {
                 text("▲ Bluetooth ist aus", 15f, R.color.warn, bold = true)
-                text("Ohne Bluetooth findet der Karoo den Gurt nicht. Schalte es in den Karoo-Einstellungen ein.", top = 4)
-                key("Noch einmal prüfen", Key.SECOND) { show() }
+                text("Der Karoo hat es nicht eingeschaltet. Prüfe erneut. Bleibt es aus, starte den Karoo neu.", top = 4)
+                key("Erneut prüfen", Key.SECOND) { app.bluetooth.lost(); show() }
             }
             !search.permitted -> sheet {
                 text("Für die Gurtsuche braucht die App das Bluetooth-Recht.")
@@ -657,7 +677,7 @@ class MainActivity : Activity() {
             hint = text("", 12f, R.color.muted, top = 2)
         }
         key("Fertig", top = 12) { open("list") }
-        key("Noch einmal prüfen", Key.SECOND) { engine.applySettings(); open("contact") }
+        key("Noch einmal prüfen", Key.SECOND) { if (!app.radioOn) app.bluetooth.lost(); engine.applySettings(); open("contact") }
         live = {
             val c = engine.contactState()
             val (name, color) = when (c) {
@@ -666,12 +686,15 @@ class MainActivity : Activity() {
                 ContactState.POOR -> "▲ Kontakt schlecht" to R.color.warn
                 ContactState.NONE -> "✕ Kein Signal" to R.color.rec
             }
-            state.text = name
-            state.setTextColor(getColor(color))
+            val radio = if (app.demo) 0 else radio()
+            state.text = when (radio) { 1 -> "Bluetooth wird eingeschaltet …"; 2 -> "▲ Bluetooth ist aus"; else -> name }
+            state.setTextColor(getColor(if (radio == 2) R.color.warn else color))
             val values = engine.recentSamples(10)
             beats.text = if (c == ContactState.GOOD && values.size >= 1300) "Herzschläge erkannt: ${countBeats(values, RATE)} in 10 s" else ""
             beats.visibility = if (beats.text.isEmpty()) View.GONE else View.VISIBLE
-            hint.text = when (c) {
+            hint.text = if (radio == 1) "Einen Moment, es geht von selbst weiter."
+            else if (radio == 2) "Prüfe noch einmal. Bleibt es aus, starte den Karoo neu."
+            else when (c) {
                 ContactState.POOR -> "Gurt anfeuchten, fester anlegen, direkt auf die Haut."
                 ContactState.NONE -> "Sitzt der Gurt am Körper? Ist er in der Nähe?"
                 ContactState.CHECKING -> "Dauert etwa 10 Sekunden. Ruhig sitzen."

@@ -8,6 +8,7 @@ import android.graphics.Color
 import android.graphics.drawable.AdaptiveIconDrawable
 import android.graphics.Rect
 import android.os.Environment
+import android.os.SystemClock
 import android.view.View
 import android.view.ViewGroup
 import android.widget.TextView
@@ -111,6 +112,37 @@ class E2eTest : ScreenTest() {
         tap("Gurt"); see("ODC-By"); scrollDown(); shot("B32-sample-sources")
         assertEquals(emptyList(), app.engine.store.list(), "checking the contact records nothing")
         finish(a)
+    }
+
+    /** The Karoo has Bluetooth off until the app asks for it, and only then. */
+    @Test fun a2_bluetoothIsAskedFor() {
+        for (p in listOf("BLUETOOTH_SCAN", "BLUETOOTH_CONNECT")) shell("pm grant ${app.packageName} android.permission.$p")
+        val karoo = ReplayedKarooSystem(app)
+        val before = app.bluetooth
+        app.bluetooth = BluetoothClaim(karoo, SystemClock::elapsedRealtime)
+        try {
+            app.testBluetoothOff = true
+            val a = start("list")
+            assertEquals(emptyList(), karoo.sent, "the list does not need Bluetooth")
+            tap("Gurt"); see("Bluetooth wird eingeschaltet"); shot("B40-bluetooth-coming")
+            assertEquals(listOf("request"), karoo.sent)
+            karoo.switchOn()
+            see("Suche läuft"); shot("B41-bluetooth-on-searching")
+            tap("Aufzeichnungen")
+            await("handed back") { karoo.sent == listOf("request", "release") }
+            app.testBluetoothOff = true
+            tap("Gurt"); see("Bluetooth ist aus", 30_000); shot("B42-bluetooth-stays-off")
+            karoo.sent.clear()
+            tap("Erneut prüfen"); see("Bluetooth wird eingeschaltet")
+            assertEquals(listOf("release", "request"), karoo.sent)
+            karoo.switchOn()
+            see("Suche läuft")
+            finish(a)
+            await("handed back when the app is left") { karoo.sent.last() == "release" }
+        } finally {
+            app.testBluetoothOff = false
+            app.bluetooth = before
+        }
     }
 
     @Test fun b_settings() {

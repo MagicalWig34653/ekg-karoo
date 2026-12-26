@@ -33,7 +33,6 @@ class StrapSearch(private val activity: Activity, private val app: App, private 
         get() = if (Build.VERSION.SDK_INT >= 31) arrayOf(Manifest.permission.BLUETOOTH_SCAN, Manifest.permission.BLUETOOTH_CONNECT)
         else arrayOf(Manifest.permission.ACCESS_FINE_LOCATION)
     val permitted: Boolean get() = permissions.all { activity.checkSelfPermission(it) == PackageManager.PERMISSION_GRANTED } && !app.testDenied
-    val radioOn: Boolean get() = bluetooth?.adapter?.isEnabled == true && !app.testBluetoothOff
 
     private val scan = object : ScanCallback() {
         override fun onScanResult(type: Int, result: ScanResult) {
