@@ -26,7 +26,11 @@ object Exporter {
     private const val GAP_VALUE = Short.MIN_VALUE
 
     /** Dateiname ohne Endung: Zeitstempel (Ortszeit, `yyyy-MM-dd_HHmm`) und woher die Werte kommen. */
-    fun baseName(localStamp: String, strap: String?) = localStamp + if (strap == "Polar H10") "_H10" else "_Beispiel"
+    fun baseName(localStamp: String, strap: String?) = localStamp + when (Origin.of(strap)) {
+        Origin.REAL -> "_H10"
+        Origin.SAMPLE -> "_Beispiel"
+        Origin.UNKNOWN -> "_Unbekannt"
+    }
 
     fun wasExported(journal: PlatformFile) = journal.sibling(".exported").isPresent
 
