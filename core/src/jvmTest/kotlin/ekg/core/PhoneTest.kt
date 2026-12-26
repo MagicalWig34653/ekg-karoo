@@ -249,9 +249,10 @@ class PhoneTest {
         assertContentEquals(shortArrayOf(2, 3, gap, gap, gap, 7, 8, gap), c.window(1, 8))
     }
 
-    @Test fun `Exportname sagt ob Beispiel oder H10`() {
+    @Test fun `export name says sample, H10 or unknown`() {
         assertEquals("2026-12-18_1402_H10", Exporter.baseName("2026-12-18_1402", "Polar H10"))
         assertEquals("2026-12-18_1402_Beispiel", Exporter.baseName("2026-12-18_1402", "Beispieldaten MIT-BIH"))
-        assertEquals("2026-12-18_1402_Beispiel", Exporter.baseName("2026-12-18_1402", null))
+        assertEquals("2026-12-18_1402_Unbekannt", Exporter.baseName("2026-12-18_1402", null))
+        assertEquals("2026-12-18_1402_Unbekannt", Exporter.baseName("2026-12-18_1402", "Beispiel")) // half-written note
     }
 }
