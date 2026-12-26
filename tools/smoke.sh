@@ -15,10 +15,12 @@ tap() {
   set -- $b; [ $# = 4 ] || fail "no place to tap"
   $ADB shell input tap $((($1 + $3) / 2)) $((($2 + $4) / 2))
 }
+# Android's question for the Bluetooth permission, which the app asks by itself on the strap page
+allow() { sleep 2; if ui | grep -qF "nearby devices"; then shot smoke-0-permission; tap "Allow"; fi; }
 $ADB uninstall $pkg >/dev/null 2>&1
 $ADB install "${old:-$new}" | grep -q Success || fail "installation"
 $ADB shell am start -W -n $pkg/.MainActivity >/dev/null
-tap "Verstanden"; tap "Aufzeichnungen"; see "Noch keine Aufzeichnung"
+tap "Verstanden"; allow; tap "Aufzeichnungen"; see "Noch keine Aufzeichnung"
 # the start key of the data field, as the Karoo sends it; the receiver is not exported, so as root
 $ADB root >/dev/null 2>&1; sleep 2
 send() { $ADB shell am broadcast -n $pkg/.ActionReceiver -a "$1" >/dev/null; }
@@ -41,6 +43,9 @@ see "BEISPIELDATEN"; see "1 Marker"; shot smoke-2-after-restart
 echo "$before" | while read -r size sum f; do
   [ "$($ADB shell "head -c $size $files/$f | sha256sum" </dev/null | cut -c1-64)" = "$sum" ] || exit 1
 done || fail "a recording file changed"
+$ADB shell am start -W -n $pkg/.MainActivity --es screen strap >/dev/null
+allow; see "Gurt wählen"; shot smoke-2b-strap
+$ADB shell dumpsys package $pkg | grep -q "BLUETOOTH_CONNECT: granted=true" || fail "the app did not get the Bluetooth permission"
 # the launcher's app list with the icon, light and dark. This launcher keeps the icon of the moment of installation, so
 # the APK is installed once more in each theme.
 for night in no yes; do

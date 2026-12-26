@@ -122,7 +122,13 @@ class E2eTest : ScreenTest() {
         app.bluetooth = BluetoothClaim(karoo, SystemClock::elapsedRealtime)
         try {
             app.testBluetoothOff = true
+            app.testDenied = true
             val a = start("list")
+            tap("Gurt"); see("Recht geben"); shot("B43-permission-before-bluetooth")
+            assertTrue(nodes("Bluetooth ist aus").isEmpty() && nodes("wird eingeschaltet").isEmpty(), "the permission comes first")
+            assertEquals(emptyList(), karoo.sent, "nothing is asked for without the permission")
+            tap("Aufzeichnungen")
+            app.testDenied = false
             assertEquals(emptyList(), karoo.sent, "the list does not need Bluetooth")
             tap("Gurt"); see("Bluetooth wird eingeschaltet"); shot("B40-bluetooth-coming")
             assertEquals(listOf("request"), karoo.sent)

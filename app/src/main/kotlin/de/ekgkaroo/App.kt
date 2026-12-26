@@ -1,5 +1,6 @@
 package de.ekgkaroo
 
+import android.Manifest
 import android.app.Application
 import android.bluetooth.BluetoothAdapter
 import android.bluetooth.BluetoothManager
@@ -7,6 +8,8 @@ import android.content.BroadcastReceiver
 import android.content.Context
 import android.content.Intent
 import android.content.IntentFilter
+import android.content.pm.PackageManager
+import android.os.Build
 import android.os.Handler
 import android.os.HandlerThread
 import android.os.PowerManager
@@ -107,6 +110,13 @@ class App : Application() {
     /** The strap page is in front. */
     @Volatile private var searching = false
 
+    val bluetoothPermissions: Array<String>
+        get() = if (Build.VERSION.SDK_INT >= 31) arrayOf(Manifest.permission.BLUETOOTH_SCAN, Manifest.permission.BLUETOOTH_CONNECT)
+        else arrayOf(Manifest.permission.ACCESS_FINE_LOCATION)
+    val bluetoothPermitted: Boolean
+        get() = bluetoothPermissions.all { checkSelfPermission(it) == PackageManager.PERMISSION_GRANTED } && !testDenied
+    val bluetoothState get() = bluetoothState(bluetoothPermitted, radioOn, bluetooth.switchingOn)
+
     val radioOn: Boolean
         get() = getSystemService(BluetoothManager::class.java)?.adapter?.isEnabled == true && !testBluetoothOff
 
@@ -116,7 +126,7 @@ class App : Application() {
     }
 
     /** Needed for the search, and as long as the clockwork holds a real strap; not while the recording rests. */
-    private fun updateBluetooth() = bluetooth.need(searching || (awake && !demo && !engine.resting))
+    private fun updateBluetooth() = bluetooth.need(bluetoothPermitted && (searching || (awake && !demo && !engine.resting)))
 
     val updates by lazy { Updates(this) }
     val transfer by lazy { Transfer(this) }
