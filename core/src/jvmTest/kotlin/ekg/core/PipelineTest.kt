@@ -62,9 +62,9 @@ class PipelineTest {
         session.onRideEnd()
         val c = JournalReader.read(File(d, "${session.id}.journal"))
         assertTrue(c.samples.first().firstIndex > 0)
-        assertTrue(c.gaps.isEmpty()) // Anfangslücke ist kein Sprung zwischen Blöcken, sie steht im Export
+        assertEquals(listOf(GapInfo(0, c.samples.first().firstIndex)), c.gaps) // also in list and detail, not only in the export
         val res = Exporter.export(File(d, "${session.id}.journal"), File(d, "usb"), "x")
-        assertTrue(res.events.readLines().any { it.startsWith("luecke,0,") })
+        assertEquals(1, res.events.readLines().count { it.startsWith("luecke,0,") })
     }
 
     @Test fun `waehrend STOPP wird nichts gespeichert und beim Weiter steht die Luecke`() {

@@ -32,6 +32,7 @@ class JournalException(msg: String) : Exception(msg)
  *   type 2  : marker = index i64 | source u8 | time i64 (ms since the start)
  *   type 3  : clock  = index i64 | time i64 (ms since the start): the strap is up to 2 % off its nominal rate
  * Lücken sind kein eigener Block, sondern ein Indexsprung zwischen zwei Werte-Blöcken.
+ *   Silence at the start is the index of the first block; silence at the end is an empty values block at the end index.
  */
 object JournalFormat {
     val MAGIC = byteArrayOf('E'.code.toByte(), 'K'.code.toByte(), 'G'.code.toByte(), 'J'.code.toByte())
@@ -43,6 +44,8 @@ object JournalFormat {
     const val T_CLOCK = 3
     const val T_END = 255
     const val MAX_PAYLOAD = 1 shl 24
+    /** Missing signal at the start or the end of a recording counts as a gap from this long on (as "no signal"). */
+    const val SILENCE_SECONDS = 3
 
     fun crc(b: ByteArray, off: Int, len: Int): Int = Crc32.of(b, off, len)
 
@@ -213,7 +216,7 @@ object JournalReader {
         var pos = JournalFormat.HEADER_SIZE
         var reason: CloseReason? = null
         var status = JournalStatus.OPEN
-        var nextExpected = -1L
+        var nextExpected = 0L
         while (pos < b.size) {
             if (b.size - pos < 5) break // abgeschnitten
             val type = b[pos].toInt() and 0xFF
@@ -228,7 +231,12 @@ object JournalReader {
                     val first = b.longAt(pos + 5)
                     if (first !in 0..MAX_INDEX) { status = JournalStatus.DAMAGED; break }
                     val vals = ShortArray((len - 8) / 2) { b.shortAt(pos + 13 + 2 * it) }
-                    if (nextExpected >= 0 && first > nextExpected) gaps += GapInfo(nextExpected, first)
+                    val silentBefore = samples.lastOrNull()?.values?.isEmpty() == true && gaps.isNotEmpty()
+                    val atStart = samples.isEmpty()
+                    if (first > nextExpected && (!atStart || first > JournalFormat.SILENCE_SECONDS.toLong() * rate)) {
+                        if (silentBefore) gaps[gaps.lastIndex] = GapInfo(gaps.last().afterIndex, first)
+                        else gaps += GapInfo(nextExpected, first)
+                    }
                     nextExpected = first + vals.size
                     samples += SampleBlock(first, vals)
                 }

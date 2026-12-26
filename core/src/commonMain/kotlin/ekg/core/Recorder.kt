@@ -14,6 +14,9 @@ class Recorder(
     private val stopOnManualPause: Boolean = false,
 ) {
     private val blockSamples = sampleRateHz * blockSeconds
+    private val silentSamples = sampleRateHz * JournalFormat.SILENCE_SECONDS
+    /** The last thing written is silence up to [nextIndex]: what follows extends that gap instead of opening another. */
+    private var endsSilent = false
     private var pending = ShortArray(0)
     private var pendingFirst = 0L
     private var nextIndex = 0L
@@ -43,7 +46,11 @@ class Recorder(
     @JvmSync fun feed(firstIndex: Long, values: ShortArray) {
         check(!stopped) { "gestoppt" }
         if (paused || values.isEmpty()) return
-        if (recordedSamples > 0 && firstIndex > nextIndex) { gapSamples += firstIndex - nextIndex; gapCount++ }
+        if (firstIndex > nextIndex && (recordedSamples > 0 || endsSilent || firstIndex > silentSamples)) {
+            gapSamples += firstIndex - nextIndex
+            if (!endsSilent) gapCount++
+        }
+        endsSilent = false
         if (pending.isNotEmpty() && firstIndex != pendingFirst + pending.size) flushAll() // Lücke: Rest vorher sichern
         if (pending.isEmpty()) pendingFirst = firstIndex
         pending += values
@@ -68,6 +75,23 @@ class Recorder(
     @JvmSync fun marker(source: MarkerSource): Boolean {
         check(!stopped) { "gestoppt" }
         return try { writer.appendMarker(nextIndex, source); markerCount++; true } catch (e: IOException) { writeError = true; false }
+    }
+
+    /**
+     * The signal is expected up to [endIndex] but stopped earlier: an empty block there keeps the silence in the file,
+     * or the recording would end with its last value and look complete.
+     */
+    @JvmSync fun silentUntil(endIndex: Long) {
+        if (paused || stopped || endIndex - nextIndex <= silentSamples) return
+        flushAll()
+        if (writeError) return
+        try {
+            writer.appendSamples(endIndex, ShortArray(0))
+            gapSamples += endIndex - nextIndex
+            if (!endsSilent) gapCount++
+            nextIndex = endIndex
+            endsSilent = true
+        } catch (e: IOException) { writeError = true }
     }
 
     @JvmSync fun onRidePause(manual: Boolean) {
