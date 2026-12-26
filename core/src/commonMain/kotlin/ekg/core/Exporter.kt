@@ -51,7 +51,7 @@ object Exporter {
         // Lücken (Indexbereiche) inkl. Anfang und Auffüllung am Ende
         val first = c.samples.minOf { it.firstIndex }
         val gaps = ArrayList<GapInfo>()
-        if (first > 0) gaps += GapInfo(0, first)
+        if (first > 0 && c.gaps.firstOrNull()?.afterIndex != 0L) gaps += GapInfo(0, first) // too short for the list, still marked
         gaps += c.gaps
         if (padded > total) gaps += GapInfo(total, padded)
 

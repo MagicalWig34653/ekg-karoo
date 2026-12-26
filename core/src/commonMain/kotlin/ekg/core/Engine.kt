@@ -182,6 +182,7 @@ class EkgEngine(
 
     /** Sekunden seit dem letzten Wert, wenn der Gurt gerade fehlt, sonst 0. */
     private fun silentSec(): Long {
+        if (session.state == SessionState.STOPPED_RESUMABLE) return 0 // nothing is being recorded, no gap is running
         val lost = pipeline.link == LinkState.RECONNECTING || pipeline.contact.state() == ContactState.NONE
         if (!lost) return 0
         val since = if (pipeline.contact.lastDataAt >= 0) pipeline.contact.lastDataAt else session.startEpochMs

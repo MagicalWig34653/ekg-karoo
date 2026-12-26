@@ -75,7 +75,7 @@ class RecordingSession(
         return when (state) {
             SessionState.RECORDING -> { state = SessionState.STOP_ARMED; armedAt = clock(); StopResult.ARMED }
             SessionState.STOP_ARMED -> {
-                recorder!!.pause(); state = SessionState.STOPPED_RESUMABLE; stoppedAt = clock(); StopResult.STOPPED
+                recordSilence(); recorder!!.pause(); state = SessionState.STOPPED_RESUMABLE; stoppedAt = clock(); StopResult.STOPPED
             }
             else -> StopResult.IGNORED
         }
@@ -111,8 +111,11 @@ class RecordingSession(
             r?.gapCount ?: 0, r?.markerCount ?: 0, r?.writeError ?: false)
     }
 
+    private fun recordSilence() = recorder!!.silentUntil((clock() - startEpochMs) * sampleRateHz / 1000)
+
     private fun close() {
         if (state == SessionState.IDLE || state == SessionState.CLOSED) return
+        if (state != SessionState.STOPPED_RESUMABLE) recordSilence() // after STOP nothing is expected any more
         recorder!!.stop(CloseReason.NORMAL)
         state = SessionState.CLOSED
     }
