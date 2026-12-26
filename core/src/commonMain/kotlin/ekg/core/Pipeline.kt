@@ -13,6 +13,8 @@ interface StrapAdapter {
     fun connect(nowMs: Long): Boolean
     /** Gurt-Akku in Prozent, null solange der Gurt keinen gemeldet hat. */
     val batteryPercent: Int? get() = null
+    /** Heart rate as the strap reports it, null if it has none right now. */
+    val pulseBpm: Int? get() = null
     /** Neue Pakete seit dem letzten Aufruf; wirft [StrapDisconnected]. */
     fun read(nowMs: Long, originMs: Long): List<Packet>
 }

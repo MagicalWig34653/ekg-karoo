@@ -2,6 +2,20 @@ package ekg.core
 
 enum class RecordingState { COMPLETE, RECOVERED, OPEN, DAMAGED, UNREADABLE }
 
+/** Whether the values came from a strap. Decided here and nowhere else: list, views and file name follow it. */
+enum class Origin {
+    REAL, SAMPLE, UNKNOWN;
+
+    companion object {
+        /** [strap] is the note next to a recording. Writing it may fail: a missing or unexpected note says nothing. */
+        fun of(strap: String?) = when (strap) {
+            "Polar H10" -> REAL
+            "Beispieldaten", "Beispieldaten MIT-BIH" -> SAMPLE
+            else -> UNKNOWN
+        }
+    }
+}
+
 data class RecordingSummary(
     val id: String,
     val startEpochMs: Long,
@@ -13,7 +27,9 @@ data class RecordingSummary(
     val sizeBytes: Long,
     /** Womit aufgezeichnet wurde, damit Beispieldaten nie wie echte aussehen; null = unbekannt. */
     val strap: String? = null,
-)
+) {
+    val origin get() = Origin.of(strap)
+}
 
 class RecordingDetail(val summary: RecordingSummary, val gaps: List<GapInfo>, val markers: List<Marker>)
 

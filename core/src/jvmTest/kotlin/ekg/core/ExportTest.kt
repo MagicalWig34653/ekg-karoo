@@ -153,6 +153,18 @@ class ExportTest {
         }
     }
 
+    @Test fun `export names the device and marker key of the app`() {
+        val f = journal { it.feed(0, ShortArray(300)); it.marker(MarkerSource.FIELD_TAP) }
+        fun check(res: ExportResult, device: String, tapLabel: String) {
+            val e = Edf(res.edf.readBytes())
+            assertEquals("Startdate 09-DEC-2026 X X $device", e.recording)
+            assertEquals(listOf("Marker ($tapLabel)"), e.annotations().map { it.third }.filter { it.startsWith("Marker") })
+            assertTrue(res.events.readLines().single { it.startsWith("marker,") }.endsWith(",$tapLabel"))
+        }
+        check(Exporter.export(f, dir(), "karoo"), "Karoo-EKG", "Feldtaste") // the Karoo app passes nothing
+        check(Exporter.export(f, dir(), "iphone", "iPhone-EKG", "Marker-Taste"), "iPhone-EKG", "Marker-Taste")
+    }
+
     @Test fun `Export merkt sich fuer die Liste`() {
         val f = journal { it.feed(0, ShortArray(300)) }
         assertFalse(Exporter.wasExported(f))

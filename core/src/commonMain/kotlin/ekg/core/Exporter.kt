@@ -7,9 +7,10 @@ class ExportException(msg: String, cause: Throwable? = null) : Exception(msg, ca
 
 class ExportResult(val edf: PlatformFile, val csv: PlatformFile, val events: PlatformFile, val checksums: PlatformFile)
 
-fun MarkerSource.label() = when (this) {
+/** [tapLabel]: what the app calls its own marker key; the default is the key of the Karoo data field. */
+fun MarkerSource.label(tapLabel: String = "Feldtaste") = when (this) {
     MarkerSource.LAP_BUTTON -> "Rundentaste"
-    MarkerSource.FIELD_TAP -> "Feldtaste"
+    MarkerSource.FIELD_TAP -> tapLabel
     MarkerSource.CONTROLLER_BUTTON -> "Controller-Taste"
 }
 
@@ -31,12 +32,20 @@ object Exporter {
     private const val MAX_VALUES = 100_000_000L
 
     /** Dateiname ohne Endung: Zeitstempel (Ortszeit, `yyyy-MM-dd_HHmm`) und woher die Werte kommen. */
-    fun baseName(localStamp: String, strap: String?) = localStamp + if (strap == "Polar H10") "_H10" else "_Beispiel"
+    fun baseName(localStamp: String, strap: String?) = localStamp + when (Origin.of(strap)) {
+        Origin.REAL -> "_H10"
+        Origin.SAMPLE -> "_Beispiel"
+        Origin.UNKNOWN -> "_Unbekannt"
+    }
 
     fun wasExported(journal: PlatformFile) = journal.sibling(".exported").isPresent
 
     @Throws(ExportException::class)
-    fun export(journal: PlatformFile, outDir: PlatformFile, baseName: String): ExportResult {
+    fun export(
+        journal: PlatformFile, outDir: PlatformFile, baseName: String,
+        // the recording device in the EDF header (no spaces, EDF+ subfield) and the name of its marker key
+        device: String = "Karoo-EKG", tapLabel: String = "Feldtaste",
+    ): ExportResult {
         val c = try { JournalReader.read(journal) } catch (e: Exception) { throw ExportException("Datei nicht lesbar: ${e.message}", e) }
         if (c.status != JournalStatus.COMPLETE) throw ExportException("Aufzeichnung nicht abgeschlossen (${c.status}); erst retten")
         val rate = c.sampleRateHz
@@ -65,9 +74,9 @@ object Exporter {
         val moved = ArrayList<PlatformFile>()
         try {
             outDir.makeDirs()
-            tmps[0].writeAll(edf(c, rate, records, digital, gaps))
+            tmps[0].writeAll(edf(c, rate, records, digital, gaps, device, tapLabel))
             tmps[1].writeAll(csv(c).encodeToByteArray())
-            tmps[2].writeAll(events(c, gaps).encodeToByteArray())
+            tmps[2].writeAll(events(c, gaps, tapLabel).encodeToByteArray())
             val sums = (0..2).joinToString("") { "${sha256Hex(tmps[it].readAll())}  ${names[it]}\n" }
             tmps[3].writeAll(sums.encodeToByteArray())
             for (i in 0..3) {
@@ -94,10 +103,10 @@ object Exporter {
         }
     }
 
-    private fun events(c: JournalContents, gaps: List<GapInfo>): String {
+    private fun events(c: JournalContents, gaps: List<GapInfo>, tapLabel: String): String {
         class Ev(val idx: Long, val line: String)
         val evs = ArrayList<Ev>()
-        c.markers.forEach { evs += Ev(it.sampleIndex, "marker,${it.sampleIndex},${t6(c.micros(it))},,${it.source.label()}") }
+        c.markers.forEach { evs += Ev(it.sampleIndex, "marker,${it.sampleIndex},${t6(c.micros(it))},,${it.source.label(tapLabel)}") }
         gaps.forEach { evs += Ev(it.afterIndex, "luecke,${it.afterIndex},${t6(c.micros(it.afterIndex))},${t6(c.micros(it.nextIndex) - c.micros(it.afterIndex))},fehlende Werte") }
         return "art,index,t_s,dauer_s,detail\n" + evs.sortedBy { it.idx }.joinToString("") { it.line + "\n" }
     }
@@ -113,7 +122,9 @@ object Exporter {
         return "+${t6(onset)}$d\u0014$text\u0014\u0000".encodeToByteArray()
     }
 
-    private fun edf(c: JournalContents, rate: Int, records: Int, digital: ShortArray, gaps: List<GapInfo>): ByteArray {
+    private fun edf(
+        c: JournalContents, rate: Int, records: Int, digital: ShortArray, gaps: List<GapInfo>, device: String, tapLabel: String,
+    ): ByteArray {
         val start = UtcTime(c.startEpochMs)
         // Anmerkungen je Datensatz
         val perRecord = Array(records) { ArrayList<ByteArray>() }
@@ -124,7 +135,7 @@ object Exporter {
         fun at(idx: Long) = (idx * recordMicros + rate / 2) / rate
         for (r in 0 until records) perRecord[r] += "+${sec(r * recordMicros)}\u0014\u0014\u0000".encodeToByteArray() // Zeitmarke des Datensatzes
         fun recOf(idx: Long) = minOf(records - 1, (idx / rate).toInt())
-        c.markers.forEach { perRecord[recOf(it.sampleIndex)] += tal(at(it.sampleIndex), null, "Marker (${it.source.label()})") }
+        c.markers.forEach { perRecord[recOf(it.sampleIndex)] += tal(at(it.sampleIndex), null, "Marker (${it.source.label(tapLabel)})") }
         gaps.forEach { perRecord[recOf(it.afterIndex)] += tal(at(it.afterIndex), at(it.nextIndex - it.afterIndex), "Luecke") }
         val annBytes = perRecord.maxOf { l -> l.sumOf { it.size } }
         val annSpr = (annBytes + 1) / 2
@@ -135,7 +146,7 @@ object Exporter {
         fun put(s: String, n: Int) = out.put(pad(s, n))
         put("0", 8)
         put("X X X X", 80)
-        put("Startdate ${start.day.pad()}-${MONTHS[start.month - 1]}-${start.year} X X Karoo-EKG", 80)
+        put("Startdate ${start.day.pad()}-${MONTHS[start.month - 1]}-${start.year} X X $device", 80)
         put("${start.day.pad()}.${start.month.pad()}.${(start.year % 100).pad()}", 8)
         put("${start.hour.pad()}.${start.minute.pad()}.${start.second.pad()}", 8)
         put(headerSize.toString(), 8)

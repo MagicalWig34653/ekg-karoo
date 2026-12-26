@@ -67,12 +67,11 @@ object FieldView {
         show(R.id.gaps_row, rows)
         show(R.id.battery_row, rows)
         text(R.id.battery, f.batteryText)
-        val saved = f.savedText?.removePrefix("gesichert ")
-        val written = saved?.startsWith("vor") == true
-        text(R.id.saved, saved.takeIf { written }?.let { "$it ✓" })
-        text(R.id.saved_wait, saved.takeIf { !written }?.let { "noch nicht" })
-        text(R.id.gaps, f.gapText.takeIf { it == "keine" })
-        text(R.id.gaps_warn, f.gapText.takeIf { it != "keine" })
+        val since = f.secondsSinceSave
+        text(R.id.saved, since?.let { "vor $it s ✓" })
+        text(R.id.saved_wait, "noch nicht".takeIf { f.savedText != null && since == null })
+        text(R.id.gaps, f.gapText.takeIf { f.gapCount == 0 })
+        text(R.id.gaps_warn, f.gapText.takeIf { f.gapCount > 0 })
 
         show(R.id.storage, warning != null)
         if (warning != null) v.setTextViewText(R.id.storage_text, "⚠ $warning Die Aufzeichnung läuft weiter.")
