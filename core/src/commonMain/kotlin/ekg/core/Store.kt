@@ -41,6 +41,10 @@ data class DeletePrompt(val id: String, val startEpochMs: Long, val durationSec:
  * Gelöscht wird nur auf ausdrücklichen Aufruf von [delete] mit `confirmed = true`; es gibt kein Aufräumen von selbst.
  */
 class RecordingStore(private val dir: PlatformFile) {
+    /** Reading a long ride takes a moment, so a file that has not changed is read once. */
+    private class Known(val sizeBytes: Long, val modifiedMs: Long, val summary: RecordingSummary)
+    private val known = HashMap<String, Known>()
+
     private fun file(id: String): PlatformFile {
         if (!id.matches(Regex("[A-Za-z0-9._-]+")) || id.startsWith(".")) throw NoSuchElementException(id)
         val f = dir.child("$id.journal")
@@ -48,11 +52,23 @@ class RecordingStore(private val dir: PlatformFile) {
         return f
     }
 
+    private fun summary(f: PlatformFile): RecordingSummary {
+        val k = known[f.fileName]
+        if (k == null || k.sizeBytes != f.sizeBytes || k.modifiedMs != f.modifiedMs) return summarize(f).first
+        return withNotes(k.summary, f)
+    }
+
+    /** These come from small files next to the journal and can change without it. */
+    private fun withNotes(s: RecordingSummary, f: PlatformFile) = s.copy(
+        exported = Exporter.wasExported(f),
+        strap = f.sibling(".strap").takeIf { it.isPlainFile }?.readAll()?.decodeToString()?.ifBlank { null },
+    )
+
     private fun summarize(f: PlatformFile): Pair<RecordingSummary, JournalContents?> {
         val id = f.fileName.removeSuffix(".journal")
-        val exported = Exporter.wasExported(f)
-        val strap = f.sibling(".strap").takeIf { it.isPlainFile }?.readAll()?.decodeToString()?.ifBlank { null }
-        return try {
+        val sizeBytes = f.sizeBytes
+        val modifiedMs = f.modifiedMs
+        val (s, contents) = try {
             val c = JournalReader.read(f)
             val rate = c.sampleRateHz
             val end = c.samples.maxOfOrNull { it.firstIndex + it.values.size } ?: 0L
@@ -62,17 +78,19 @@ class RecordingStore(private val dir: PlatformFile) {
                 c.closeReason == CloseReason.RECOVERED -> RecordingState.RECOVERED
                 else -> RecordingState.COMPLETE
             }
-            RecordingSummary(id, c.startEpochMs, end.toDouble() / rate, c.gapSamples.toDouble() / rate,
-                c.markers.size, state, exported, f.sizeBytes, strap) to c
+            RecordingSummary(id, c.startEpochMs, c.seconds(end), c.gapSamples.toDouble() / rate,
+                c.markers.size, state, false, sizeBytes) to c
         } catch (e: JournalException) {
-            RecordingSummary(id, f.modifiedMs, 0.0, 0.0, 0, RecordingState.UNREADABLE, exported, f.sizeBytes, strap) to null
+            RecordingSummary(id, modifiedMs, 0.0, 0.0, 0, RecordingState.UNREADABLE, false, sizeBytes) to null
         }
+        known[f.fileName] = Known(sizeBytes, modifiedMs, s)
+        return withNotes(s, f) to contents
     }
 
     private fun files(): List<PlatformFile> = dir.entries().filter { it.fileName.endsWith(".journal") && it.isPlainFile }
 
     /** Neueste zuerst. */
-    fun list(): List<RecordingSummary> = files().map { summarize(it).first }.sortedByDescending { it.startEpochMs }
+    fun list(): List<RecordingSummary> = files().map(::summary).sortedByDescending { it.startEpochMs }
 
     @Throws(NoSuchElementException::class)
     fun detail(id: String): RecordingDetail {
@@ -86,16 +104,17 @@ class RecordingStore(private val dir: PlatformFile) {
         for (f in files().sortedBy { it.fileName }) {
             val id = f.fileName.removeSuffix(".journal")
             if (id in exclude) continue
-            val s = summarize(f).first
+            val s = summary(f)
             if (s.state != RecordingState.OPEN && s.state != RecordingState.DAMAGED) continue
             if (Journal.recover(f).changed) done += id
+            known.remove(f.fileName)
         }
         return done
     }
 
     @Throws(NoSuchElementException::class)
     fun deletePrompt(id: String): DeletePrompt {
-        val s = summarize(file(id)).first
+        val s = summary(file(id))
         return DeletePrompt(id, s.startEpochMs, s.durationSec, s.exported)
     }
 
@@ -106,5 +125,6 @@ class RecordingStore(private val dir: PlatformFile) {
         f.sibling(".exported").remove()
         f.sibling(".strap").remove()
         check(f.remove()) { "Löschen gescheitert" }
+        known.remove(f.fileName)
     }
 }
