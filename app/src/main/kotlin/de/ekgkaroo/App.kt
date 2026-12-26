@@ -1,11 +1,15 @@
 package de.ekgkaroo
 
+import android.Manifest
 import android.app.Application
 import android.bluetooth.BluetoothAdapter
+import android.bluetooth.BluetoothManager
 import android.content.BroadcastReceiver
 import android.content.Context
 import android.content.Intent
 import android.content.IntentFilter
+import android.content.pm.PackageManager
+import android.os.Build
 import android.os.Handler
 import android.os.HandlerThread
 import android.os.PowerManager
@@ -99,6 +103,31 @@ class App : Application() {
     /** The H10 at an address; tests put a replayed one here, everything behind the radio stays the same. */
     @Volatile var h10At: (String) -> H10Strap = { H10Adapter(this, it, ticks, ::now).strap }
 
+    // --- Bluetooth: the Karoo switches it on only for apps that ask ---
+
+    /** Tests put a replayed Karoo service behind it. */
+    @Volatile lateinit var bluetooth: BluetoothClaim
+    /** The strap page is in front. */
+    @Volatile private var searching = false
+
+    val bluetoothPermissions: Array<String>
+        get() = if (Build.VERSION.SDK_INT >= 31) arrayOf(Manifest.permission.BLUETOOTH_SCAN, Manifest.permission.BLUETOOTH_CONNECT)
+        else arrayOf(Manifest.permission.ACCESS_FINE_LOCATION)
+    val bluetoothPermitted: Boolean
+        get() = bluetoothPermissions.all { checkSelfPermission(it) == PackageManager.PERMISSION_GRANTED } && !testDenied
+    val bluetoothState get() = bluetoothState(bluetoothPermitted, radioOn, bluetooth.switchingOn)
+
+    val radioOn: Boolean
+        get() = getSystemService(BluetoothManager::class.java)?.adapter?.isEnabled == true && !testBluetoothOff
+
+    fun searchPage(open: Boolean) {
+        searching = open
+        updateBluetooth()
+    }
+
+    /** Needed for the search, and as long as the clockwork holds a real strap; not while the recording rests. */
+    private fun updateBluetooth() = bluetooth.need(bluetoothPermitted && (searching || (awake && !demo && !engine.resting)))
+
     val updates by lazy { Updates(this) }
     val transfer by lazy { Transfer(this) }
     /** The one clockwork: engine, Bluetooth and field updates all run here. */
@@ -107,7 +136,7 @@ class App : Application() {
     private val power by lazy { getSystemService(PowerManager::class.java) }
     private val lock by lazy { power.newWakeLock(PowerManager.PARTIAL_WAKE_LOCK, "ekg:recording").apply { setReferenceCounted(false) } }
     private var h10: Pair<String, H10Strap>? = null
-    private var awake = false
+    @Volatile private var awake = false
     private var holding = false
     private var neededAt = 0L
     /** Called after every tick while recording (the extension shows its alert). */
@@ -129,6 +158,7 @@ class App : Application() {
         super.onCreate()
         syncClock()
         prefs = Prefs(this)
+        bluetooth = BluetoothClaim(KarooServiceLink(this), SystemClock::elapsedRealtime)
         engine = EkgEngine(
             recordings, ::now,
             { Settings(prefs.startMode, prefs.stopOnManualPause) },
@@ -140,6 +170,7 @@ class App : Application() {
         updates.check()
         registerReceiver(object : BroadcastReceiver() {
             override fun onReceive(context: Context, intent: Intent) {
+                if (intent.getIntExtra(BluetoothAdapter.EXTRA_STATE, -1) == BluetoothAdapter.STATE_OFF) bluetooth.lost()
                 // Bluetooth coming back may have dropped the waiting request without a word, so it is made anew
                 ticks.post { engine.searchAgain() }
                 if (viewers.isNotEmpty()) wake()
@@ -170,7 +201,10 @@ class App : Application() {
 
     private val tick = object : Runnable {
         override fun run() {
+            updateBluetooth() // before the engine, so the strap is not asked for in vain
+            if (!radioOn) bluetooth.stillOff()
             engine.tick()
+            updateBluetooth()
             transfer.update() // a recording that has begun ends every transfer
             val recording = engine.activeId != null || engine.waiting
             keepProcessorAwake(recording)
@@ -203,7 +237,12 @@ class App : Application() {
         Log.i("EKG", "Nobody is looking and nothing is recorded: strap released")
         awake = false
         h10?.second?.close()
-        ticks.postDelayed({ if (!awake && lock.isHeld) lock.release() }, GOODBYE_MS)
+        // the strap has to hear its goodbye before Bluetooth is handed back
+        ticks.postDelayed({
+            if (awake) return@postDelayed
+            updateBluetooth()
+            if (lock.isHeld) lock.release()
+        }, GOODBYE_MS)
     }
 
     /** A running clockwork, for tests. */

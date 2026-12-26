@@ -14,6 +14,10 @@ import ekg.core.MitBihSource
 import ekg.core.PolarPmd
 import io.hammerhead.karooext.aidl.IHandler
 import io.hammerhead.karooext.aidl.IKarooExtension
+import io.hammerhead.karooext.models.KarooEffect
+import io.hammerhead.karooext.models.ReleaseBluetooth
+import io.hammerhead.karooext.models.RequestBluetooth
+import java.util.concurrent.CopyOnWriteArrayList
 import java.util.concurrent.LinkedBlockingQueue
 import java.util.concurrent.TimeUnit
 
@@ -131,4 +135,22 @@ class KarooHost(private val app: App, private val onViews: (RemoteViews) -> Unit
         extension.stopView("view")
         app.unbindService(connection)
     }
+}
+
+/** The Karoo system service as far as Bluetooth goes: notes what the app asks for; the test switches the radio. */
+class ReplayedKarooSystem(private val app: App) : KarooLink {
+    val sent = CopyOnWriteArrayList<String>()
+
+    override fun connect(onChange: (Boolean) -> Unit) = onChange(true)
+
+    override fun dispatch(effect: KarooEffect): Boolean {
+        when (effect) {
+            is RequestBluetooth -> sent += "request"
+            is ReleaseBluetooth -> sent += "release"
+            else -> {}
+        }
+        return true
+    }
+
+    fun switchOn() { app.testBluetoothOff = false }
 }

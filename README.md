@@ -38,7 +38,8 @@ nur für die Frage nach einer neuen Version bei GitHub (abschaltbar); dabei wird
 
 1. `ekg.apk` aus dem [neuesten Release](https://github.com/MagicalWig34653/ekg-karoo/releases/latest) laden.
 2. Per USB auf den Karoo bringen: am Karoo die Entwickleroptionen und USB-Debugging einschalten, dann `adb install ekg.apk`.
-3. App „EKG“ öffnen, Hinweis lesen, Gurt wählen und den Kontakt prüfen.
+3. App „EKG“ öffnen, Hinweis lesen, Bluetooth erlauben, Gurt wählen und den Kontakt prüfen. Bluetooth fordert die App selbst beim
+   Karoo an.
 4. Auf einer Fahrtseite das Feld **EKG** hinzufügen: volle Breite, ein Viertel oder die halbe Höhe.
 
 Die SHA-256-Summe jeder Datei steht in `SHA256SUMS` beim Release. Neue Versionen meldet die App in der Liste und in den
@@ -88,6 +89,7 @@ Gebraucht werden JDK 25, das Android-SDK (Plattform 35) und eine GitHub-Anmeldun
 ```
 ./gradlew :core:test          # Kern: Aufzeichnung, Rettung, H10-Protokoll, Export
 ./gradlew :transfer:test      # Übertragen: Protokoll, Kopplung, Abbrüche, falsche Gegenstellen
+./gradlew :app:testDebugUnitTest # Bluetooth beim Karoo anfordern und zurückgeben
 ./gradlew :app:assembleDebug  # App zum Ausprobieren
 tools/avd.sh                  # einmalig: Emulator in der Größe des Karoo 3 anlegen
 tools/e2e.sh                  # die ganze App im Emulator, hell und dunkel

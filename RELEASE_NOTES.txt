@@ -1,3 +1,4 @@
+Behoben: Die App meldete „Bluetooth ist aus“, obwohl es an war. Sie bittet jetzt selbst um das Bluetooth-Recht und fordert Bluetooth beim Karoo an.
 Fehlt der Gurt, sucht die App nach zwei Minuten sparsamer nach ihm.
 Pausiert die Fahrt und fehlt der Gurt 30 Minuten lang, ruht die Suche; beim Weiterfahren geht alles von selbst weiter.
 Mit der Fahrt wird nur noch mit gewähltem Gurt aufgezeichnet, Beispieldaten nur noch mit „Starten“.

@@ -1,0 +1,8 @@
+# Entscheidungen
+
+| Datum | Entscheidung | Grund |
+|---|---|---|
+| 26.12.2026 | Die App fordert Bluetooth selbst beim Karoo an (`RequestBluetooth`), auch ohne laufende Erweiterung, und gibt es zurück, wenn weder Gurtseite noch Gurtverbindung es brauchen | Die App meldete am Gerät „Bluetooth ist aus“; dass die fehlende Anforderung die Ursache ist, ist vermutet, noch nicht am Karoo belegt |
+| 26.12.2026 | Ruht die Suche (Fahrt pausiert, Gurt fehlt), wird Bluetooth ebenfalls zurückgegeben | Nichts sucht in dieser Zeit; Akku |
+| 26.12.2026 | Reihenfolge: erst Android-Recht, dann Anforderung beim Karoo, dann Zustand; die Gurtseite fragt das Recht einmal von selbst | Meldete der Karoo Bluetooth als aus, erschien die Abfrage nie |
+| 26.12.2026 | Bleibt Bluetooth aus, wird während einer Aufzeichnung alle 30 s neu gefragt, die Seite wartet 8 s, bevor sie „Bluetooth ist aus“ sagt | Ein verlorener Wunsch soll keine ganze Fahrt kosten |

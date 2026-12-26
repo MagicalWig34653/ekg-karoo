@@ -81,9 +81,23 @@ class MainActivity : Activity() {
     private val ticker = object : Runnable {
         override fun run() {
             handover?.tick()
+            bluetoothTick()
             if (screen == "curve" || handover != null) live?.invoke()
             handler.postDelayed(this, 500)
         }
+    }
+
+    private var shownBluetooth = BluetoothState.READY
+    /** The strap page asks for the permission by itself, but only once. */
+    private var permissionAsked = false
+    private var permissionTapped = false
+
+    /** The strap page goes on by itself as soon as Bluetooth is there. */
+    private fun bluetoothTick() {
+        if (!app.radioOn) app.bluetooth.stillOff()
+        if (screen != "strap" || !app.prefs.noticeAccepted || app.bluetoothState == shownBluetooth) return
+        search.leave()
+        follow()
     }
 
     override fun onCreate(state: Bundle?) {
@@ -117,6 +131,7 @@ class MainActivity : Activity() {
     override fun onStop() {
         if (app.transfer.onEvent === transferred) app.transfer.onEvent = null // or the page that has come instead
         app.transfer.appOpen(this, false)
+        app.searchPage(false)
         super.onStop()
     }
 
@@ -190,6 +205,13 @@ class MainActivity : Activity() {
         val y = if (shown == screen) scroller?.scrollY ?: 0 else 0
         shown = screen
         live = null
+        val strapPage = app.prefs.noticeAccepted && screen == "strap"
+        app.searchPage(strapPage)
+        // first the permission, then the Karoo is asked for Bluetooth
+        if (strapPage && engine.activeId == null && !search.permitted && !permissionAsked) {
+            permissionAsked = true
+            requestPermissions(search.permissions, 1)
+        }
         if (screen == "contact" || screen == "curve") app.addViewer(looking) else app.removeViewer(looking)
         if (app.prefs.noticeAccepted && screen == "curve") { setContentView(curve()); live?.invoke(); return }
         val page = column(this).apply { setPadding(dp(10), dp(10), dp(10), dp(14)) }
@@ -582,7 +604,8 @@ class MainActivity : Activity() {
     override fun onRequestPermissionsResult(code: Int, permissions: Array<String>, results: IntArray) {
         if (screen != "strap") return
         // after the second refusal Android does not ask any more, then only its own settings help
-        if (!search.permitted && permissions.none { shouldShowRequestPermissionRationale(it) }) startActivity(
+        val tapped = permissionTapped.also { permissionTapped = false }
+        if (tapped && !search.permitted && permissions.none { shouldShowRequestPermissionRationale(it) }) startActivity(
             Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS, Uri.fromParts("package", packageName, null)))
         show()
     }
@@ -600,17 +623,22 @@ class MainActivity : Activity() {
             text("Während der Aufzeichnung bleibt der Gurt: ${app.strapName}.", top = 6)
             return
         }
-        when {
-            !search.radioOn -> sheet(R.drawable.paper_warn) {
-                text("▲ Bluetooth ist aus", 15f, R.color.warn, bold = true)
-                text("Ohne Bluetooth findet der Karoo den Gurt nicht. Schalte es in den Karoo-Einstellungen ein.", top = 4)
-                key("Noch einmal prüfen", Key.SECOND) { show() }
-            }
-            !search.permitted -> sheet {
+        shownBluetooth = app.bluetoothState
+        when (shownBluetooth) {
+            BluetoothState.NO_PERMISSION -> sheet {
                 text("Für die Gurtsuche braucht die App das Bluetooth-Recht.")
-                key("Recht geben") { requestPermissions(search.permissions, 1) }
+                key("Recht geben") { permissionTapped = true; requestPermissions(search.permissions, 1) }
             }
-            else -> {
+            BluetoothState.SWITCHING_ON -> sheet {
+                text("Bluetooth wird eingeschaltet …", 15f, bold = true)
+                text("Einen Moment, es geht von selbst weiter.", top = 4)
+            }
+            BluetoothState.OFF -> sheet(R.drawable.paper_warn) {
+                text("▲ Bluetooth ist aus", 15f, R.color.warn, bold = true)
+                text("Der Karoo hat es nicht eingeschaltet. Prüfe erneut. Bleibt es aus, starte den Karoo neu.", top = 4)
+                key("Erneut prüfen", Key.SECOND) { app.bluetooth.lost(); show() }
+            }
+            BluetoothState.READY -> {
                 search.startOnce()
                 text(if (search.running) "Suche läuft … ${search.found.size} gefunden" else "${search.found.size} gefunden", 12f, R.color.muted)
                 for ((address, name) in search.found) {
@@ -657,7 +685,7 @@ class MainActivity : Activity() {
             hint = text("", 12f, R.color.muted, top = 2)
         }
         key("Fertig", top = 12) { open("list") }
-        key("Noch einmal prüfen", Key.SECOND) { engine.applySettings(); open("contact") }
+        key("Noch einmal prüfen", Key.SECOND) { if (!app.radioOn) app.bluetooth.lost(); engine.applySettings(); open("contact") }
         live = {
             val c = engine.contactState()
             val (name, color) = when (c) {
@@ -666,12 +694,21 @@ class MainActivity : Activity() {
                 ContactState.POOR -> "▲ Kontakt schlecht" to R.color.warn
                 ContactState.NONE -> "✕ Kein Signal" to R.color.rec
             }
-            state.text = name
-            state.setTextColor(getColor(color))
+            val radio = if (app.demo) BluetoothState.READY else app.bluetoothState
+            state.text = when (radio) {
+                BluetoothState.NO_PERMISSION -> "▲ Bluetooth-Recht fehlt"
+                BluetoothState.SWITCHING_ON -> "Bluetooth wird eingeschaltet …"
+                BluetoothState.OFF -> "▲ Bluetooth ist aus"
+                BluetoothState.READY -> name
+            }
+            state.setTextColor(getColor(if (radio == BluetoothState.OFF || radio == BluetoothState.NO_PERMISSION) R.color.warn else color))
             val values = engine.recentSamples(10)
             beats.text = if (c == ContactState.GOOD && values.size >= 1300) "Herzschläge erkannt: ${countBeats(values, RATE)} in 10 s" else ""
             beats.visibility = if (beats.text.isEmpty()) View.GONE else View.VISIBLE
-            hint.text = when (c) {
+            hint.text = if (radio == BluetoothState.NO_PERMISSION) "Unter „Gurt“ auf „Recht geben“ tippen."
+            else if (radio == BluetoothState.SWITCHING_ON) "Einen Moment, es geht von selbst weiter."
+            else if (radio == BluetoothState.OFF) "Prüfe noch einmal. Bleibt es aus, starte den Karoo neu."
+            else when (c) {
                 ContactState.POOR -> "Gurt anfeuchten, fester anlegen, direkt auf die Haut."
                 ContactState.NONE -> "Sitzt der Gurt am Körper? Ist er in der Nähe?"
                 ContactState.CHECKING -> "Dauert etwa 10 Sekunden. Ruhig sitzen."

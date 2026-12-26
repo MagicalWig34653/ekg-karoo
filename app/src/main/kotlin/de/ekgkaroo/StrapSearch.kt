@@ -1,6 +1,5 @@
 package de.ekgkaroo
 
-import android.Manifest
 import android.annotation.SuppressLint
 import android.app.Activity
 import android.bluetooth.BluetoothManager
@@ -8,8 +7,6 @@ import android.bluetooth.BluetoothProfile
 import android.bluetooth.le.ScanCallback
 import android.bluetooth.le.ScanResult
 import android.bluetooth.le.ScanSettings
-import android.content.pm.PackageManager
-import android.os.Build
 import android.os.Handler
 import android.os.Looper
 import android.util.Log
@@ -29,12 +26,8 @@ class StrapSearch(private val activity: Activity, private val app: App, private 
     private val end = Runnable { stop(); changed() }
     private val bluetooth get() = activity.getSystemService(BluetoothManager::class.java)
 
-    val permissions: Array<String>
-        get() = if (Build.VERSION.SDK_INT >= 31) arrayOf(Manifest.permission.BLUETOOTH_SCAN, Manifest.permission.BLUETOOTH_CONNECT)
-        else arrayOf(Manifest.permission.ACCESS_FINE_LOCATION)
-    val permitted: Boolean get() = permissions.all { activity.checkSelfPermission(it) == PackageManager.PERMISSION_GRANTED } && !app.testDenied
-    val radioOn: Boolean get() = bluetooth?.adapter?.isEnabled == true && !app.testBluetoothOff
-
+    val permissions: Array<String> get() = app.bluetoothPermissions
+    val permitted: Boolean get() = app.bluetoothPermitted
     private val scan = object : ScanCallback() {
         override fun onScanResult(type: Int, result: ScanResult) {
             if (offer(result.device.address, result.scanRecord?.deviceName ?: result.device.name)) changed()
