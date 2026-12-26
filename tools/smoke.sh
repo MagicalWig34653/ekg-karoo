@@ -16,7 +16,14 @@ tap() {
   $ADB shell input tap $((($1 + $3) / 2)) $((($2 + $4) / 2))
 }
 # Android's question for the Bluetooth permission, which the app asks by itself on the strap page
-allow() { sleep 2; if ui | grep -qF "nearby devices"; then shot smoke-0-permission; tap "Allow"; fi; }
+# its button is found by id: the label is in capitals and the title begins with the same word
+allow() {
+  sleep 2; ui | grep -qF "nearby devices" || return 0
+  shot smoke-0-permission
+  set -- $(ui | tr '>' '\n' | grep -F 'id/permission_allow_button"' | sed -n 's/.*bounds="\[\([0-9]*\),\([0-9]*\)\]\[\([0-9]*\),\([0-9]*\)\]".*/\1 \2 \3 \4/p')
+  [ $# = 4 ] || fail "no button to allow with"
+  $ADB shell input tap $((($1 + $3) / 2)) $((($2 + $4) / 2))
+}
 $ADB uninstall $pkg >/dev/null 2>&1
 $ADB install "${old:-$new}" | grep -q Success || fail "installation"
 $ADB shell am start -W -n $pkg/.MainActivity >/dev/null
