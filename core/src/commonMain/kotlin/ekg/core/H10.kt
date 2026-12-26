@@ -43,6 +43,23 @@ object PolarPmd {
     }
 }
 
+/** The standard Bluetooth heart rate service. The strap works out the pulse itself; it is passed on as sent. */
+object HeartRate {
+    const val SERVICE = "180D"
+    const val MEASUREMENT = "2A37"
+
+    /** Beats per minute from a heart rate measurement; null if there is none or the strap reports no skin contact. */
+    fun parse(data: ByteArray): Int? {
+        if (data.size < 2) return null
+        val flags = data[0].toInt()
+        if (flags and 0x06 == 0x04) return null
+        val bpm = if (flags and 0x01 == 0) data[1].toInt() and 0xFF
+        else if (data.size < 3) return null
+        else (data[1].toInt() and 0xFF) or ((data[2].toInt() and 0xFF) shl 8)
+        return bpm.takeIf { it > 0 }
+    }
+}
+
 /**
  * Ordnet Pakete ohne eigene Position in die Zeit seit Beginn ein: Weicht die Ankunft um weniger als eine Sekunde
  * ab, schließt das Paket lückenlos an (Funkschwankung), sonst ist es eine Lücke.
@@ -94,6 +111,10 @@ class H10Strap(private val radio: H10Radio) : StrapAdapter {
     override var batteryPercent: Int? = null
         private set
 
+    override var pulseBpm: Int? = null
+        private set
+    private var pulseAt = 0L
+
     /** The link is up; subscribing and starting the ECG follow. */
     fun onLinked(nowMs: Long) = locked(inbox) { startedAt = nowMs; linked = true; lost = false }
 
@@ -115,7 +136,9 @@ class H10Strap(private val radio: H10Radio) : StrapAdapter {
 
     fun onBattery(percent: Int) { if (percent in 0..100) batteryPercent = percent }
 
-    fun onLost() = locked(inbox) { lost = true; streaming = false; linked = false }
+    fun onHeartRate(data: ByteArray, atMs: Long) = locked(inbox) { pulseBpm = HeartRate.parse(data); pulseAt = atMs }
+
+    fun onLost() = locked(inbox) { lost = true; streaming = false; linked = false; pulseBpm = null }
 
     /**
      * Baut die Verbindung nebenläufig auf; true, sobald Werte kommen können. Ohne Antwort neu: nach 10 s, bei stehender
@@ -138,6 +161,7 @@ class H10Strap(private val radio: H10Radio) : StrapAdapter {
         locked(inbox) {
             if (lastDataAt < 0) lastDataAt = nowMs // the stream has only just started
             if (inbox.isEmpty() && nowMs - lastDataAt >= SILENCE_MS) { lost = true; streaming = false; linked = false }
+            if (lost || nowMs - pulseAt >= PULSE_MS) pulseBpm = null
         }
         if (lost) throw StrapDisconnected()
         if (originMs != origin) { origin = originMs; indexer.reset() }
@@ -148,7 +172,7 @@ class H10Strap(private val radio: H10Radio) : StrapAdapter {
     fun close() {
         if (opened) radio.close()
         opened = false
-        locked(inbox) { streaming = false; linked = false; lost = false; inbox.clear() }
+        locked(inbox) { streaming = false; linked = false; lost = false; inbox.clear(); pulseBpm = null }
     }
 
     private companion object {
@@ -156,6 +180,8 @@ class H10Strap(private val radio: H10Radio) : StrapAdapter {
         const val SETUP_MS = 25_000L
         /** The H10 sends a packet about every 0.6 s, also with bad contact. */
         const val SILENCE_MS = 10_000L
+        /** It sends its heart rate about once a second; older values are not shown. */
+        const val PULSE_MS = 5_000L
     }
 }
 
@@ -196,8 +222,10 @@ class ReplayH10(private val source: SampleSource, private val outagesMs: List<Lo
         }
         while (due <= nowMs) {
             // zu spät (App angehalten), im Aussetzer oder ohne Verbindung: weg wie beim Gurt
-            if (live && nowMs - due < STALE_MS) strap.onData(PolarPmd.frame(source.next(FRAME)), due)
-            else source.skip(FRAME)
+            if (live && nowMs - due < STALE_MS) {
+                strap.onData(PolarPmd.frame(source.next(FRAME)), due)
+                strap.onHeartRate(byteArrayOf(0, PULSE), due)
+            } else source.skip(FRAME)
             sent++
             due = clockStart + frameEnd(sent + 1)
         }
@@ -211,5 +239,7 @@ class ReplayH10(private val source: SampleSource, private val outagesMs: List<Lo
         const val STALE_MS = 2000L
         /** Beispielwert, überall als Beispiel beschriftet (wie beim Simulator). */
         const val BATTERY = 87
+        /** Example value, labelled as sample data everywhere. */
+        const val PULSE: Byte = 72
     }
 }

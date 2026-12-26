@@ -177,6 +177,9 @@ class EkgEngine(
 
     private fun elapsed() = if (active()) (clock() - session.startEpochMs) / 1000.0 else 0.0
 
+    /** How long the strap has been away, in seconds; 0 while it delivers or without a recording. */
+    @JvmSync fun silentSeconds(): Long = if (active()) silentSec() else 0
+
     /** Sekunden seit dem letzten Wert, wenn der Gurt gerade fehlt, sonst 0. */
     private fun silentSec(): Long {
         val lost = pipeline.link == LinkState.RECONNECTING || pipeline.contact.state() == ContactState.NONE
@@ -187,6 +190,8 @@ class EkgEngine(
 
     @JvmSync fun contactState(): ContactState = pipeline.contact.state()
     @JvmSync fun linked(): Boolean = pipeline.link == LinkState.CONNECTED
+    /** Pulse from the strap, only while its values arrive; shown as it is, never rated. */
+    @JvmSync fun pulse(): Int? = if (!linked() || silentSec() > 0) null else strapAdapter.pulseBpm
 
     @JvmSync fun field(): Field {
         val strap = strapName()
