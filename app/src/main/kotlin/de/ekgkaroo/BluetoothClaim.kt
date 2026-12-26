@@ -82,3 +82,11 @@ class BluetoothClaim(private val link: KarooLink, private val now: () -> Long) {
         ask()
     }
 }
+
+enum class BluetoothState { NO_PERMISSION, SWITCHING_ON, OFF, READY }
+
+fun bluetoothState(permitted: Boolean, radioOn: Boolean, switchingOn: Boolean) = when {
+    !radioOn -> if (switchingOn) BluetoothState.SWITCHING_ON else BluetoothState.OFF
+    !permitted -> BluetoothState.NO_PERMISSION
+    else -> BluetoothState.READY
+}
