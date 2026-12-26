@@ -86,4 +86,20 @@ class StoreTest {
     @Test fun `unbekannte Kennung ist ein Fehler`() {
         assertFailsWith<NoSuchElementException> { RecordingStore(dir()).deletePrompt("../x") }
     }
+
+    @Test fun `the core says real, sample or unknown, and a missing strap note is unknown`() {
+        val d = dir()
+        fun recording(name: String, startMs: Long, note: String?) {
+            make(d, name, startMs, 2)
+            note?.let { File(d, "$name.journal.strap").writeText(it) }
+        }
+        recording("real", 6_000, "Polar H10")
+        recording("sample", 5_000, "Beispieldaten")
+        recording("research", 4_000, "Beispieldaten MIT-BIH")
+        recording("missing", 3_000, null) // writing the note may fail
+        recording("empty", 2_000, "")
+        recording("cut", 1_000, "Beispiel")
+        val expected = listOf(Origin.REAL, Origin.SAMPLE, Origin.SAMPLE, Origin.UNKNOWN, Origin.UNKNOWN, Origin.UNKNOWN)
+        assertEquals(expected, RecordingStore(d).list().map { it.origin })
+    }
 }
