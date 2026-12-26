@@ -32,6 +32,27 @@ class StoreTest {
         assertTrue(l[1].sizeBytes > 0)
     }
 
+    @Test fun `a file that has not changed is read once`() {
+        val d = dir()
+        val f = make(d, "a", 5, 10, markers = 1)
+        val store = RecordingStore(d)
+        val before = store.list().single()
+        val time = f.lastModified()
+        f.writeBytes(ByteArray(f.length().toInt()))
+        f.setLastModified(time)
+        assertEquals(before, store.list().single(), "it was read again")
+        // what stands next to it is looked at every time
+        File(d, "a.journal.strap").writeText("Polar H10")
+        File(d, "a.journal.exported").writeText("")
+        assertEquals(before.copy(strap = "Polar H10", exported = true), store.list().single())
+        f.setLastModified(time + 1000)
+        assertEquals(RecordingState.UNREADABLE, store.list().single().state)
+        // the same name again is another file
+        store.delete("a", confirmed = true)
+        make(d, "a", 5, 20).setLastModified(time + 1000)
+        assertEquals(20.0, store.list().single().durationSec, 1e-9)
+    }
+
     @Test fun `Detail liefert Luecken und Marker`() {
         val d = dir(); make(d, "a", 5, 10, markers = 1, gapSec = 4)
         val det = RecordingStore(d).detail("a")
