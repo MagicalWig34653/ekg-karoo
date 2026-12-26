@@ -26,6 +26,7 @@ dependencies {
     implementation(project(":transfer"))
     implementation("io.hammerhead:karoo-ext:1.1.10")
     implementation("com.google.zxing:core:3.5.3") // draws the QR code
+    testImplementation(kotlin("test-junit"))
     androidTestImplementation(testFixtures(project(":transfer")))
     androidTestImplementation("androidx.test:runner:1.6.2")
     androidTestImplementation("androidx.test.ext:junit:1.2.1")
