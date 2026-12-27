@@ -12,10 +12,10 @@ enum class Refusal(val wire: String) { DENIED("denied"), EXPIRED("expired"), USE
  * [clock] must not jump (time since boot).
  */
 class Access private constructor(
-    val kind: QrCode.Kind?,
+    kind: QrCode.Kind?,
     /** The only recording to be seen; null = all finished ones. */
     val onlyId: String?,
-    val code: ByteArray?,
+    code: ByteArray?,
     private var owner: ByteArray?,
     private val validMs: Long,
     private val clock: () -> Long,
@@ -37,7 +37,19 @@ class Access private constructor(
         fun paired(phoneKey: ByteArray) = Access(null, null, null, phoneKey, 0, { 0 })
     }
 
+    /** What kind of QR code this is, null = none: a paired phone. */
+    @Volatile var kind = kind
+        private set
+    var code = code
+        private set
     private val from = clock()
+
+    /** The pairing code has done its work: from now on this is the access of the paired phone, on the same server. */
+    @Synchronized fun settle() {
+        check(kind == QrCode.Kind.PAIRING && owner != null)
+        kind = null
+        code = null
+    }
 
     /** Time left, null = without limit. */
     @Synchronized fun remainingMs(): Long? =
