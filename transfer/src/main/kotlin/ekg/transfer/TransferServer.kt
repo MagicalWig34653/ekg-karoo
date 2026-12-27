@@ -49,8 +49,10 @@ sealed interface TransferEvent {
     class Received(val id: String) : TransferEvent
     /** The phone that was let in has hung up or was lost. */
     object Left : TransferEvent
-    /** The phone has ended the pairing. */
-    object Unpaired : TransferEvent
+    /** The phone has ended the pairing; [phoneCannotKeep]: it could not store what it needs to come back. */
+    class Unpaired(val phoneCannotKeep: Boolean = false) : TransferEvent
+    /** A phone has connected and has not got in: it was turned away, or it gave up. */
+    object NotIn : TransferEvent
     /** Nobody can connect any more. */
     class Closed(val reason: Reason) : TransferEvent
     enum class Reason { DONE, EXPIRED, CLOSED }
@@ -66,7 +68,7 @@ sealed interface TransferEvent {
  *   phone  {"op": "list"}                          -> {"recordings": [{"id", "size", "sha256", "start", "source"}]}
  *   phone  {"op": "get", "id", "offset"}           -> {"size", "sha256"} and then the bytes from offset on
  *   phone  {"op": "received", "id", "sha256"}      -> {"ok": true}
- *   phone  {"op": "unpair"}                        -> {"ok": true}
+ *   phone  {"op": "unpair", "reason"?}             -> {"ok": true}       reason "not_saved": it cannot keep the pairing
  * or {"error": "denied" | "expired" | "used" | "gone" | "range" | "changed" | "unknown"}. Binary values are base64.
  *
  * [allowed] is asked again and again: a recording that begins ends everything at once.
@@ -159,7 +161,7 @@ class TransferServer(
                     null
                 } finally {
                     connections -= socket
-                    waiting -= socket
+                    if (waiting.remove(socket) && !closed.get()) onEvent(TransferEvent.NotIn)
                     runCatching { socket.close() }
                 }
                 if (synchronized(this) { (signedIn === socket).also { if (it) signedIn = null } }) onEvent(TransferEvent.Left)
@@ -180,7 +182,7 @@ class TransferServer(
         out.reply(JSONObject().put("nonce", Base64.getEncoder().encodeToString(nonce)))
 
         val hello = input.request()
-        signIn(hello, nonce)?.let { out.refuse(it.wire); return null }
+        signIn(hello, nonce)?.let { log.info("Transfer: a phone was turned away: ${it.wire}"); out.refuse(it.wire); return null }
         val phoneKey = Base64.getDecoder().decode(hello.getString("key"))
         hurry.cancel(false)
         waiting -= socket
@@ -206,7 +208,7 @@ class TransferServer(
                     "unpair" -> {
                         if (access.onlyId != null) throw No("unknown")
                         // the answer first: whoever hears of the end closes this connection
-                        try { out.reply(JSONObject().put("ok", true)) } finally { onEvent(TransferEvent.Unpaired) }
+                        try { out.reply(JSONObject().put("ok", true)) } finally { onEvent(TransferEvent.Unpaired(request.optString("reason") == "not_saved")) }
                         return TransferEvent.Reason.CLOSED
                     }
                     else -> throw No("unknown")

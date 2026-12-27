@@ -134,7 +134,7 @@ class TransferTest {
         val (server, _) = one()
         assertEquals("denied", refused { TestPhone().open(HOST, server.port, identity.fingerprint, ByteArray(16)) })
         assertEquals("denied", refused { TestPhone().open(HOST, server.port, identity.fingerprint, null) })
-        assertTrue(events.isEmpty())
+        assertTrue(events.none { it is TransferEvent.Connected })
     }
 
     // --- Who is who ---
@@ -142,7 +142,7 @@ class TransferTest {
     @Test fun `the phone leaves when the certificate is not the one from the QR code`() {
         val (server, qr) = one()
         assertFailsWith<IOException> { TestPhone().open(HOST, server.port, stranger.fingerprint, qr.code) }
-        assertTrue(events.isEmpty(), "the code was never sent")
+        assertTrue(events.none { it is TransferEvent.Connected }, "the code was never sent")
     }
 
     @Test fun `nothing below TLS 1_3`() {
@@ -165,7 +165,7 @@ class TransferTest {
             val other = TestPhone().greet(HOST, server.port, identity.fingerprint).use { it.signature(nonce = s.nonce, code = qr.code) }
             assertEquals("denied", refused { s.signIn(qr.code, other) }, "with another key")
         }
-        assertTrue(events.isEmpty())
+        assertTrue(events.none { it is TransferEvent.Connected })
         phone.open(qr).close()
     }
 
@@ -230,6 +230,24 @@ class TransferTest {
         await("unpaired and closed") { closed().isNotEmpty() }
         assertTrue(events.any { it is TransferEvent.Unpaired })
         assertFailsWith<ConnectException> { open() }
+    }
+
+    @Test fun `the phone says when it ends the pairing because it cannot keep it`() {
+        val (_, open) = paired()
+        open().use { it.ask(JSONObject().put("op", "unpair").put("reason", "not_saved")) }
+        await("unpaired") { events.any { it is TransferEvent.Unpaired } }
+        assertTrue((events.first { it is TransferEvent.Unpaired } as TransferEvent.Unpaired).phoneCannotKeep)
+    }
+
+    @Test fun `a phone that does not get in is noticed, one that does is not`() {
+        val access = Access.pairing({ time })
+        val server = serve(access)
+        TestPhone().greet(HOST, server.port, identity.fingerprint).close()
+        await("noticed") { events.any { it is TransferEvent.NotIn } }
+        events.clear()
+        TestPhone().open(qr(server, access)).close()
+        await("gone again") { events.any { it is TransferEvent.Left } }
+        assertFalse(events.any { it is TransferEvent.NotIn })
     }
 
     @Test fun `one recording by QR code cannot end anything`() {

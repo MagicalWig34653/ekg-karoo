@@ -771,6 +771,12 @@ class MainActivity : Activity() {
         sheet {
             text(if (paired != null) "✓ iPhone gekoppelt" else "Noch kein iPhone gekoppelt", 14f, bold = true)
             val pending = pending()
+            val lost = app.transfer.lost
+            if (paired == null && lost != null) text(when (lost) {
+                Lost.PHONE_NOT_SAVED -> "Das iPhone konnte die Kopplung nicht speichern. Am iPhone steht, was hilft. Danach hier neu koppeln."
+                Lost.PHONE_ENDED -> "Am iPhone wurde die Kopplung aufgehoben."
+                Lost.KEY_LOST -> "Der Karoo hat seinen Schlüssel für das iPhone verloren. Bitte neu koppeln."
+            }, 13f, R.color.warn, bold = true, top = 2)
             if (paired == null) text("Nach dem Koppeln kommen alle Aufzeichnungen von selbst aufs iPhone, sobald beide Apps offen und im selben WLAN sind.", 12f, R.color.muted, top = 2)
             else {
                 pair("seit", Format.date(paired.sinceMs))

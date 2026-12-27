@@ -47,6 +47,9 @@ class Pairing(val alias: String, val phoneKey: ByteArray, val name: String, val 
     }
 }
 
+/** Why there is no pairing any more, although nobody has ended it on the Karoo. */
+enum class Lost { PHONE_NOT_SAVED, PHONE_ENDED, KEY_LOST }
+
 /**
  * Lets the iPhone fetch recordings. Reachable only while the app is open, there is Wi-Fi, nothing is being recorded, and
  * either a QR code is on the screen or a phone is paired. Otherwise there is no open port at all.
@@ -68,6 +71,8 @@ class Transfer(private val app: App) {
 
     @Volatile var pairing: Pairing? = Pairing.of(app.prefs.pairing)
         private set
+    /** Said on the settings page until the next pairing. */
+    val lost: Lost? get() = app.prefs.pairingLost?.let { name -> Lost.entries.firstOrNull { it.name == name } }
     /** What the page has to know: of the QR code it shows (true), or of the paired phone (false). Called on some thread. */
     @Volatile var onEvent: ((TransferEvent, Boolean) -> Unit)? = null
     /** On its way to the phone right now. */
@@ -166,11 +171,13 @@ class Transfer(private val app: App) {
     }
 
     /** Also ends a QR code that is still on the screen, and with it the connection of the phone that used it. */
-    fun unpair(done: () -> Unit = {}) = onTicks { hide(); forget(); update(); done() }
+    fun unpair(done: () -> Unit = {}) = onTicks { hide(); forget(null); update(); done() }
 
     /** First the pairing: it has to be gone even if the key store fails. */
-    @Synchronized private fun forget() {
+    @Synchronized private fun forget(why: Lost?) {
         val before = pairing
+        app.prefs.pairingLost = why?.name
+        if (why != null) Log.w("EKG", "Pairing removed: $why")
         app.prefs.pairing = null
         pairing = null
         before?.let { Keys.delete(it.alias) }
@@ -198,7 +205,10 @@ class Transfer(private val app: App) {
                 is Shown -> start(net, wanted.identity, 0, wanted.access)
                 is Pairing -> {
                     val identity = Keys.load(wanted.alias)
-                    if (identity == null) forget() else {
+                    if (identity == null) {
+                        forget(Lost.KEY_LOST)
+                        onEvent?.invoke(TransferEvent.Unpaired(), false) // the page still says "paired"
+                    } else {
                         start(net, identity, wanted.port, Access.paired(wanted.phoneKey))
                         keepPort(wanted)
                     }
@@ -248,7 +258,8 @@ class Transfer(private val app: App) {
         val current = access.kind == null || shown?.access === access
         when (e) {
             is TransferEvent.Connected -> if (e.pairedNow) keep(e, access)
-            is TransferEvent.Unpaired -> { forget(); onTicks { hide(); update() } }
+            is TransferEvent.Unpaired -> { forget(if (e.phoneCannotKeep) Lost.PHONE_NOT_SAVED else Lost.PHONE_ENDED); onTicks { hide(); update() } }
+            is TransferEvent.NotIn -> Unit
             is TransferEvent.Progress -> sending = e
             is TransferEvent.Received, is TransferEvent.Left -> sending = null
             is TransferEvent.Closed -> if (e.reason != TransferEvent.Reason.CLOSED) onTicks { if (shown?.access === access) { hide(); update() } }
@@ -262,6 +273,7 @@ class Transfer(private val app: App) {
         val before = pairing
         val next = Pairing(s.alias, e.phoneKey, e.name, System.currentTimeMillis(), port ?: 0)
         app.prefs.pairing = next.json()
+        app.prefs.pairingLost = null
         app.prefs.lastSentMs = 0
         pairing = next
         if (before != null && before.alias != next.alias) Keys.delete(before.alias)

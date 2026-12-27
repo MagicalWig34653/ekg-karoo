@@ -45,6 +45,9 @@ class Handover(private val app: App, val id: String?, private val changed: (Bool
     /** Recordings that the phone has got and checked. */
     var arrived = 0
         private set
+    /** A phone has tried the code on the screen and has not got in. */
+    var knocked = false
+        private set
     private var endMs = 0L
     private var heardMs = 0L
     private var hungUp = false
@@ -74,6 +77,7 @@ class Handover(private val app: App, val id: String?, private val changed: (Bool
         code = qr
         endMs = SystemClock.elapsedRealtime() + app.transfer.validMs
         progress = null
+        knocked = false
         go(Step.CODE)
     }
 
@@ -112,6 +116,7 @@ class Handover(private val app: App, val id: String?, private val changed: (Bool
                 step == Step.SENDING -> broken()
             }
             is TransferEvent.Unpaired -> Unit // the page is left
+            is TransferEvent.NotIn -> knocked = true
         }
     }
 
@@ -222,7 +227,9 @@ fun LinearLayout.handoverPage(h: Handover, find: (String) -> RecordingSummary?, 
             key("Zurück", Key.SECOND) { back() }
         }
         Handover.Step.EXPIRED -> {
-            problem("Code abgelaufen", "In 5 Minuten hat sich kein iPhone gemeldet.", "Sind beide im selben WLAN? Gast-WLANs trennen Geräte oft voneinander.",
+            if (h.knocked) problem("Code abgelaufen", "Ein iPhone hat sich gemeldet, kam aber nicht durch.", "Am iPhone steht, woran es lag.",
+                "Danach hier einen neuen Code zeigen und noch einmal scannen.")
+            else problem("Code abgelaufen", "In 5 Minuten hat sich kein iPhone gemeldet.", "Sind beide im selben WLAN? Gast-WLANs trennen Geräte oft voneinander.",
                 "Dann hilft der Persönliche Hotspot des iPhones: einschalten, den Karoo damit verbinden, dann einen neuen Code zeigen.")
             key("Neuen Code zeigen", top = 12) { h.ask() }
             key("Zurück", Key.SECOND) { back() }
