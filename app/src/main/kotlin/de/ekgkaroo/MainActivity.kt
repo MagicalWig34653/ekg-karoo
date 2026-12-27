@@ -701,7 +701,11 @@ class MainActivity : Activity() {
                 BluetoothState.OFF -> "▲ Bluetooth ist aus"
                 BluetoothState.READY -> name
             }
-            state.setTextColor(getColor(if (radio == BluetoothState.OFF || radio == BluetoothState.NO_PERMISSION) R.color.warn else color))
+            state.setTextColor(getColor(when (radio) {
+                BluetoothState.NO_PERMISSION, BluetoothState.OFF -> R.color.warn
+                BluetoothState.SWITCHING_ON -> R.color.ink // the colour of the contact before would read as an alarm
+                BluetoothState.READY -> color
+            }))
             val values = engine.recentSamples(10)
             beats.text = if (c == ContactState.GOOD && values.size >= 1300) "Herzschläge erkannt: ${countBeats(values, RATE)} in 10 s" else ""
             beats.visibility = if (beats.text.isEmpty()) View.GONE else View.VISIBLE
