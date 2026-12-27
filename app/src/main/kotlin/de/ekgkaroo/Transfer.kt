@@ -180,6 +180,15 @@ class Transfer(private val app: App) {
         val net = testNet ?: net
         val wanted: Any? = if (pages.isEmpty() || net == null || busy) null else shown ?: pairing
         if (wanted === serving && (server == null || server?.net == net)) return
+        // The server of the QR code that has paired is the one for the paired phone, which comes back at once: it stays.
+        val code = serving as? Shown
+        val running = server
+        if (wanted is Pairing && code?.alias == wanted.alias && running != null && running.net == net) {
+            code.access.settle()
+            serving = wanted
+            announce(code.identity.serviceName, running.port)
+            return
+        }
         stop()
         serving = wanted
         if (wanted == null || net == null) return
@@ -188,7 +197,10 @@ class Transfer(private val app: App) {
                 is Shown -> start(net, wanted.identity, 0, wanted.access)
                 is Pairing -> {
                     val identity = Keys.load(wanted.alias)
-                    if (identity == null) forget() else start(net, identity, wanted.port, Access.paired(wanted.phoneKey))
+                    if (identity == null) forget() else {
+                        start(net, identity, wanted.port, Access.paired(wanted.phoneKey))
+                        keepPort(wanted)
+                    }
                 }
             }
         } catch (e: IOException) {
@@ -205,6 +217,16 @@ class Transfer(private val app: App) {
         this.port = started.port
         if (access.kind == null) announce(identity.serviceName, started.port)
         Log.i("EKG", "Transfer reachable on port ${started.port}")
+    }
+
+    /** The old port was taken: the phone will look at the new one the next time. */
+    @Synchronized private fun keepPort(used: Pairing) {
+        val at = port ?: return
+        if (pairing !== used || at == used.port) return
+        val next = Pairing(used.alias, used.phoneKey, used.name, used.sinceMs, at)
+        app.prefs.pairing = next.json()
+        pairing = next
+        serving = next
     }
 
     private fun stop() {
