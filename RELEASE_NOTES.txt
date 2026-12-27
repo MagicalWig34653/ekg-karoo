@@ -1,4 +1,5 @@
 Behoben: Nach dem Koppeln per QR-Code war die Verbindung zum iPhone sofort wieder weg.
 Behoben: Auf „Kontakt prüfen“ stand „Bluetooth wird eingeschaltet …“ nach einem Ausfall in Rot.
+Behoben: Ging das WLAN während der iPhone-Übertragung aus, meldete die App manchmal nicht „kein WLAN“, sondern dass kein QR-Code möglich ist.
 War der gemerkte Netzwerk-Anschluss belegt, findet das iPhone den Karoo beim nächsten Mal trotzdem gleich.
 Frühere Aufzeichnungen, Einstellungen und die Kopplung bleiben erhalten.
