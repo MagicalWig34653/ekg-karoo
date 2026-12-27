@@ -2,6 +2,7 @@ package de.ekgkaroo
 
 import android.graphics.Bitmap
 import android.graphics.Rect
+import android.os.SystemClock
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import com.google.zxing.BinaryBitmap
 import com.google.zxing.DecodeHintType
@@ -15,6 +16,7 @@ import ekg.core.Ride
 import ekg.transfer.Access
 import ekg.transfer.LocalNet
 import ekg.transfer.QrCode
+import ekg.transfer.Refused
 import ekg.transfer.TestPhone
 import ekg.transfer.readQrCode
 import org.junit.After
@@ -26,9 +28,11 @@ import org.junit.runners.MethodSorters
 import java.io.File
 import java.net.Inet4Address
 import java.net.InetAddress
+import java.net.ServerSocket
 import java.security.MessageDigest
 import kotlin.test.assertContentEquals
 import kotlin.test.assertEquals
+import kotlin.test.assertFailsWith
 import kotlin.test.assertNull
 import kotlin.test.assertTrue
 
@@ -181,6 +185,39 @@ class HandoverE2eTest : ScreenTest() {
         tap("Kopplung aufheben …"); see("Was schon dort ist, bleibt."); tap("Kopplung aufheben")
         see("Noch kein iPhone gekoppelt")
         assertNull(app.transfer.pairing)
+        finish(a)
+    }
+
+    /**
+     * What the iPhone does after pairing: it hangs up and is back at once. The same server has to answer on the same port,
+     * without a gap, also with nothing to fetch. Later the port may be taken by somebody else: then the new one is kept.
+     */
+    @Test fun b2_pairedPhoneComesBackAtOnce() {
+        val a = start("settings")
+        tap("iPhone koppeln")
+        val qr = code()
+        val phone = TestPhone()
+        phone.open(qr).use { s -> assertEquals(0, s.list().size) }
+        fun visit(port: Int) = phone.open(qr.address, port, qr.fingerprint).use { it.list() }
+        val until = SystemClock.elapsedRealtime() + 3_000 // the page changes within this time
+        while (SystemClock.elapsedRealtime() < until) { visit(qr.port); Thread.sleep(10) }
+        see("Gekoppelt"); see("Neue kommen ab jetzt von selbst")
+        visit(qr.port)
+        assertEquals(qr.port, app.transfer.port)
+        assertTrue(nodes("Unterbrochen").isEmpty())
+        tap("Fertig"); see("✓ iPhone gekoppelt")
+        visit(qr.port)
+        // the QR code is worth nothing any more, although it is still the same server
+        assertEquals("denied", assertFailsWith<Refused> { TestPhone().open(qr) }.reason)
+
+        shell("input keyevent KEYCODE_HOME") // the same as a screen that goes off
+        await("closed with the app") { app.transfer.port == null }
+        ServerSocket(qr.port).use {
+            shell("am start -a android.intent.action.MAIN -c android.intent.category.LAUNCHER -n ${app.packageName}/.MainActivity")
+            await("open on another port") { app.transfer.port.let { it != null && it != qr.port } }
+            visit(app.transfer.port!!)
+            assertEquals(app.transfer.port, app.transfer.pairing?.port, "the phone finds it there the next time")
+        }
         finish(a)
     }
 
