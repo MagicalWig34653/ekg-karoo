@@ -6,3 +6,4 @@
 | 26.12.2026 | Ruht die Suche (Fahrt pausiert, Gurt fehlt), wird Bluetooth ebenfalls zurückgegeben | Nichts sucht in dieser Zeit; Akku |
 | 26.12.2026 | Reihenfolge: erst Android-Recht, dann Anforderung beim Karoo, dann Zustand; die Gurtseite fragt das Recht einmal von selbst | Meldete der Karoo Bluetooth als aus, erschien die Abfrage nie |
 | 26.12.2026 | Bleibt Bluetooth aus, wird während einer Aufzeichnung alle 30 s neu gefragt, die Seite wartet 8 s, bevor sie „Bluetooth ist aus“ sagt | Ein verlorener Wunsch soll keine ganze Fahrt kosten |
+| 27.12.2026 | Einstellungen, gekoppelt: unter „steht noch aus“ steht nur, wann die Aufzeichnung kommt; dass am iPhone Gelöschtes nicht noch einmal kommt, sagt der Karoo nicht | angenommener Entwurf 18 der Übertragung; der Satz kam erst nach Linos Ja dazu (Karte C9E151C1) |

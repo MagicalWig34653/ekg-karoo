@@ -161,6 +161,7 @@ class HandoverE2eTest : ScreenTest() {
         val file = bytes(ride)
         tap("Aufzeichnungen"); see("noch nicht ans iPhone übertragen")
         tap("Einstellungen"); see("Kommt, sobald EKG am iPhone offen ist"); see("1 Aufzeichnung"); shot("T15-settings-one-waits")
+        assertTrue(nodes("nicht noch einmal").isEmpty(), "as drawn, the hint is one sentence")
         tap("Aufzeichnungen")
         await("open for the paired phone") { app.transfer.port != null }
         fun connect() = phone.open(qr.address, app.transfer.port!!, qr.fingerprint)
