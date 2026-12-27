@@ -65,6 +65,10 @@ class Prefs(context: Context) {
         get() = p.getString("pairing", null)
         set(v) { p.edit().putString("pairing", v).commit() }
     /** When the paired iPhone last got a recording; 0 = none yet. */
+    var pairingLost: String?
+        get() = p.getString("pairingLost", null)
+        set(v) { p.edit().putString("pairingLost", v).commit() }
+
     var lastSentMs: Long
         get() = p.getLong("lastSent", 0)
         set(v) { p.edit().putLong("lastSent", v).apply() }

@@ -19,6 +19,7 @@ import ekg.transfer.QrCode
 import ekg.transfer.Refused
 import ekg.transfer.TestPhone
 import ekg.transfer.readQrCode
+import org.json.JSONObject
 import org.junit.After
 import org.junit.Before
 import org.junit.FixMethodOrder
@@ -29,6 +30,7 @@ import java.io.File
 import java.net.Inet4Address
 import java.net.InetAddress
 import java.net.ServerSocket
+import java.security.KeyStore
 import java.security.MessageDigest
 import kotlin.test.assertContentEquals
 import kotlin.test.assertEquals
@@ -240,6 +242,46 @@ class HandoverE2eTest : ScreenTest() {
             s.unpair()
         }
         see("Noch kein iPhone gekoppelt")
+        finish(a)
+    }
+
+    /** A pairing that goes without the person doing it on the Karoo leaves a word about why, not only "not paired". */
+    @Test fun c2_whyThePairingIsGone() {
+        val a = start("settings")
+        fun pair() { tap("iPhone koppeln"); TestPhone().also { p -> p.open(code()).close(); see("Gekoppelt"); tap("Fertig"); see("✓ iPhone gekoppelt") } }
+
+        // the iPhone cannot keep what it needs to come back
+        tap("iPhone koppeln")
+        TestPhone().open(code()).use { it.ask(JSONObject().put("op", "unpair").put("reason", "not_saved")) }
+        see("Noch kein iPhone gekoppelt"); see("Das iPhone konnte die Kopplung nicht speichern"); shot("T28-phone-could-not-save")
+        pair()
+        assertTrue(nodes("nicht speichern").isEmpty())
+
+        // the Karoo has lost its own key for this phone
+        val alias = app.transfer.pairing!!.alias
+        shell("input keyevent KEYCODE_HOME")
+        await("closed with the app") { app.transfer.port == null }
+        KeyStore.getInstance("AndroidKeyStore").apply { load(null) }.deleteEntry(alias)
+        shell("am start -a android.intent.action.MAIN -c android.intent.category.LAUNCHER -n ${app.packageName}/.MainActivity")
+        see("Der Karoo hat seinen Schlüssel für das iPhone verloren"); shot("T29-key-lost")
+        assertNull(app.transfer.pairing)
+
+        // ended on the iPhone
+        tap("iPhone koppeln")
+        TestPhone().open(code()).use { it.unpair() }
+        see("Am iPhone wurde die Kopplung aufgehoben"); shot("T30-ended-on-the-phone")
+        finish(a)
+    }
+
+    /** A phone that reaches the Karoo and does not get in is not "no phone". */
+    @Test fun d0_aPhoneThatDidNotGetIn() {
+        app.transfer.validMs = 8_000
+        val a = start("settings")
+        tap("iPhone koppeln")
+        val qr = code()
+        TestPhone().greet(qr.address, qr.port, qr.fingerprint).close()
+        see("Ein iPhone hat sich gemeldet, kam aber nicht durch", 30_000); shot("T31-did-not-get-in")
+        assertTrue(nodes("kein iPhone gemeldet").isEmpty())
         finish(a)
     }
 
