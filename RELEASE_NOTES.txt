@@ -1,5 +1,3 @@
-Behoben: Die App meldete „Bluetooth ist aus“, obwohl es an war. Sie bittet jetzt selbst um das Bluetooth-Recht und fordert Bluetooth beim Karoo an.
-Fehlt der Gurt, sucht die App nach zwei Minuten sparsamer nach ihm.
-Pausiert die Fahrt und fehlt der Gurt 30 Minuten lang, ruht die Suche; beim Weiterfahren geht alles von selbst weiter.
-Mit der Fahrt wird nur noch mit gewähltem Gurt aufgezeichnet, Beispieldaten nur noch mit „Starten“.
-Frühere Aufzeichnungen und Einstellungen bleiben erhalten.
+Behoben: Nach dem Koppeln per QR-Code war die Verbindung zum iPhone sofort wieder weg.
+War der gemerkte Netzwerk-Anschluss belegt, findet das iPhone den Karoo beim nächsten Mal trotzdem gleich.
+Frühere Aufzeichnungen, Einstellungen und die Kopplung bleiben erhalten.
