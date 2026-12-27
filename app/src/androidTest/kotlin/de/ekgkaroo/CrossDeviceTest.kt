@@ -75,6 +75,9 @@ class CrossDeviceTest {
         Thread.sleep(1000)
         shot("cross-code")
         await("the iPhone paired and has the recording", 280) { app.transfer.pairing != null && onPhone() == 1 }
+        val port = app.transfer.port
+        Thread.sleep(10_000) // longer than the iPhone keeps quiet about a Karoo that does not answer
+        assertEquals(port, app.transfer.port, "the server of the QR code stays")
         shot("cross-paired")
         open("list")
         ride()
