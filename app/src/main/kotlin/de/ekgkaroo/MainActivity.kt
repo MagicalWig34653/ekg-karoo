@@ -779,7 +779,7 @@ class MainActivity : Activity() {
                 text(if (stopped) "Übertragen wird, sobald sie sich nicht mehr fortsetzen lässt, also in höchstens 5 Minuten."
                     else "Übertragen wird erst danach, damit nichts die Aufzeichnung stört.", 12f)
             } else if (paired != null && !pending.isNullOrEmpty())
-                text("Kommt, sobald EKG am iPhone offen ist und dort „Neue von selbst holen“ an ist. Was du dort gelöscht hast, kommt nicht noch einmal.", 12f, R.color.muted, top = 2)
+                text("Kommt, sobald EKG am iPhone offen ist und dort „Neue von selbst holen“ an ist.", 12f, R.color.muted, top = 2)
             if (paired == null) key("iPhone koppeln") { open("pair") }
             else key("Kopplung aufheben …", Key.SECOND) {
                 ask("Kopplung aufheben?", "Kopplung aufheben", {
