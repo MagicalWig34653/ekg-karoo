@@ -151,6 +151,55 @@ class E2eTest : ScreenTest() {
         }
     }
 
+    /** The contact page says the same about Bluetooth as the strap page, and waiting for the radio is not an alarm. */
+    @Test fun a3_contactPageNamesBluetooth() = withH10 { strap ->
+        val karoo = ReplayedKarooSystem(app)
+        val before = app.bluetooth
+        app.bluetooth = BluetoothClaim(karoo, SystemClock::elapsedRealtime)
+        try {
+            val a = start("contact")
+            see("Kontakt gut", 40_000)
+            strap.loseLink(120_000)
+            see("Kein Signal", 30_000)
+            assertEquals(app.getColor(R.color.rec), textColor(a, "Kein Signal"), "a lost signal is red")
+
+            app.testBluetoothOff = true
+            app.bluetooth.lost()
+            see("Bluetooth wird eingeschaltet"); shot("B50-contact-bluetooth-coming")
+            assertEquals(app.getColor(R.color.ink), textColor(a, "Bluetooth wird eingeschaltet"), "waiting is not an error")
+
+            see("Bluetooth ist aus", 30_000); shot("B51-contact-bluetooth-off")
+            assertEquals(app.getColor(R.color.warn), textColor(a, "Bluetooth ist aus"))
+            see("starte den Karoo neu")
+
+            app.testDenied = true
+            see("Bluetooth-Recht fehlt"); shot("B52-contact-permission")
+            assertEquals(app.getColor(R.color.warn), textColor(a, "Bluetooth-Recht fehlt"))
+            see("Recht geben")
+
+            app.testDenied = false
+            karoo.switchOn()
+            see("Kein Signal") // the page goes on by itself
+            finish(a)
+        } finally {
+            app.testBluetoothOff = false
+            app.testDenied = false
+            app.bluetooth = before
+        }
+    }
+
+    /** The colour of the line that shows [text]; a screen reader does not tell it. */
+    private fun textColor(a: Activity, text: String): Int {
+        fun find(v: View): TextView? = when {
+            v is TextView && text in v.text -> v
+            v is ViewGroup -> (0 until v.childCount).firstNotNullOfOrNull { find(v.getChildAt(it)) }
+            else -> null
+        }
+        var color = 0
+        instr.runOnMainSync { color = find(a.window.decorView)!!.currentTextColor }
+        return color
+    }
+
     @Test fun b_settings() {
         val a = start("settings")
         see("Start der Aufzeichnung"); shot("B07-settings")

@@ -110,7 +110,7 @@ class Transfer(private val app: App) {
             val next = own(properties)
             onTicks { if (next?.address != net?.address || next?.prefixLength != net?.prefixLength) net = next; update() }
         }
-        override fun onLost(network: Network) = onTicks { net = netNow(); update() } // perhaps there is already another one
+        override fun onLost(network: Network) = onTicks { net = netNow(lost = network); update() } // perhaps there is already another one
     }
 
     private fun own(properties: LinkProperties): LocalNet? =
@@ -118,8 +118,9 @@ class Transfer(private val app: App) {
 
     /** The callback takes a moment, and until then the page would say that there is no Wi-Fi. */
     @Suppress("DEPRECATION") // its replacement only answers later
-    private fun netNow(): LocalNet? = connectivity.allNetworks
-        .filter { connectivity.getNetworkCapabilities(it)?.hasTransport(NetworkCapabilities.TRANSPORT_WIFI) == true }
+    private fun netNow(lost: Network? = null): LocalNet? = connectivity.allNetworks
+        // Android may still list the network it has just reported as lost
+        .filter { it != lost && connectivity.getNetworkCapabilities(it)?.hasTransport(NetworkCapabilities.TRANSPORT_WIFI) == true }
         .firstNotNullOfOrNull { connectivity.getLinkProperties(it)?.let(::own) }
 
     /** A [page] of the app comes to the front or leaves it. */
