@@ -1,3 +1,4 @@
+Kann der Karoo seinen Schlüssel für das iPhone gerade nicht lesen, steht das jetzt in den Einstellungen, mit dem nächsten Schritt.
 Behoben: Nach dem Koppeln per QR-Code war die Verbindung zum iPhone sofort wieder weg.
 Geht eine Kopplung verloren oder kommt das iPhone nicht durch, sagt der Karoo jetzt, woran es liegt.
 Behoben: Auf „Kontakt prüfen“ stand „Bluetooth wird eingeschaltet …“ nach einem Ausfall in Rot.
