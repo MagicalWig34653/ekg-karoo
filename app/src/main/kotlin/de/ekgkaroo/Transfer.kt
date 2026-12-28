@@ -73,6 +73,9 @@ class Transfer(private val app: App) {
         private set
     /** Said on the settings page until the next pairing. */
     val lost: Lost? get() = app.prefs.pairingLost?.let { name -> Lost.entries.firstOrNull { it.name == name } }
+    /** The pairing is stored, but the key store does not hand out its key: the phone cannot get in. */
+    @Volatile var keyUnreadable = false
+        private set
     /** What the page has to know: of the QR code it shows (true), or of the paired phone (false). Called on some thread. */
     @Volatile var onEvent: ((TransferEvent, Boolean) -> Unit)? = null
     /** On its way to the phone right now. */
@@ -83,6 +86,8 @@ class Transfer(private val app: App) {
         private set
     /** Tests only: the emulator is reached through a tunnel that ends elsewhere. */
     @Volatile var testNet: LocalNet? = null
+    /** Tests only: the key store cannot be made to fail from outside. */
+    @Volatile var testKeyError: Exception? = null
     /** How long a QR code is good; tests take less. */
     @Volatile var validMs = Access.VALID_MS
 
@@ -180,6 +185,7 @@ class Transfer(private val app: App) {
         if (why != null) Log.w("EKG", "Pairing removed: $why")
         app.prefs.pairing = null
         pairing = null
+        keyUnreadable = false
         before?.let { Keys.delete(it.alias) }
     }
 
@@ -204,11 +210,16 @@ class Transfer(private val app: App) {
             when (wanted) {
                 is Shown -> start(net, wanted.identity, 0, wanted.access)
                 is Pairing -> {
+                    testKeyError?.let { throw it }
                     val identity = Keys.load(wanted.alias)
                     if (identity == null) {
                         forget(Lost.KEY_LOST)
                         onEvent?.invoke(TransferEvent.Unpaired(), false) // the page still says "paired"
                     } else {
+                        if (keyUnreadable) {
+                            keyUnreadable = false
+                            onEvent?.invoke(TransferEvent.Unpaired(), false) // and now it says "not reachable"
+                        }
                         start(net, identity, wanted.port, Access.paired(wanted.phoneKey))
                         keepPort(wanted)
                     }
@@ -218,7 +229,11 @@ class Transfer(private val app: App) {
             Log.w("EKG", "Transfer cannot start", e)
             serving = null // the next tick tries again
         } catch (e: Exception) { // the key store has many ways to fail; it stays closed until the app is opened again
-            Log.w("EKG", "Transfer has no key", e)
+            Log.w("EKG", "Transfer has no key: ${e.javaClass.simpleName}") // the type only: a message may name the alias
+            if (wanted is Pairing) {
+                keyUnreadable = true
+                onEvent?.invoke(TransferEvent.Unpaired(), false) // the page still says "paired"
+            }
         }
     }
 
@@ -274,6 +289,7 @@ class Transfer(private val app: App) {
         val next = Pairing(s.alias, e.phoneKey, e.name, System.currentTimeMillis(), port ?: 0)
         app.prefs.pairing = next.json()
         app.prefs.pairingLost = null
+        keyUnreadable = false
         app.prefs.lastSentMs = 0
         pairing = next
         if (before != null && before.alias != next.alias) Keys.delete(before.alias)

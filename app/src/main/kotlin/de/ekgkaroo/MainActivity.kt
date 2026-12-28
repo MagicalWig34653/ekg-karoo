@@ -769,9 +769,17 @@ class MainActivity : Activity() {
         text("iPhone", 15f, bold = true, top = 10)
         val paired = app.transfer.pairing
         sheet {
-            text(if (paired != null) "✓ iPhone gekoppelt" else "Noch kein iPhone gekoppelt", 14f, bold = true)
-            val pending = pending()
             val lost = app.transfer.lost
+            val unreadable = paired != null && app.transfer.keyUnreadable
+            text(when {
+                unreadable -> "iPhone nicht erreichbar"
+                paired != null -> "✓ iPhone gekoppelt"
+                lost != null -> "Kein iPhone gekoppelt"
+                else -> "Noch kein iPhone gekoppelt"
+            }, 14f, bold = true)
+            if (unreadable) text("Der Karoo kann seinen Schlüssel gerade nicht lesen. Die Kopplung bleibt gespeichert. Karoo neu starten. Hilft das nicht, die Kopplung aufheben und neu koppeln.",
+                13f, R.color.warn, bold = true, top = 2)
+            val pending = pending()
             if (paired == null && lost != null) text(when (lost) {
                 Lost.PHONE_NOT_SAVED -> "Das iPhone konnte die Kopplung nicht speichern. Am iPhone steht, was hilft. Danach hier neu koppeln."
                 Lost.PHONE_ENDED -> "Am iPhone wurde die Kopplung aufgehoben."
@@ -788,7 +796,7 @@ class MainActivity : Activity() {
                 text(if (stopped) "✓ Aufzeichnung gestoppt" else "● Aufzeichnung läuft", 13f, if (stopped) R.color.ok else R.color.rec, bold = true, top = 4)
                 text(if (stopped) "Übertragen wird, sobald sie sich nicht mehr fortsetzen lässt, also in höchstens 5 Minuten."
                     else "Übertragen wird erst danach, damit nichts die Aufzeichnung stört.", 12f)
-            } else if (paired != null && !pending.isNullOrEmpty())
+            } else if (paired != null && !unreadable && !pending.isNullOrEmpty())
                 text("Kommt, sobald EKG am iPhone offen ist und dort „Neue von selbst holen“ an ist.", 12f, R.color.muted, top = 2)
             if (paired == null) key("iPhone koppeln") { open("pair") }
             else key("Kopplung aufheben …", Key.SECOND) {

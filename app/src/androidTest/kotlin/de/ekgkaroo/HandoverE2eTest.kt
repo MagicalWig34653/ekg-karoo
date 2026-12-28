@@ -26,11 +26,13 @@ import org.junit.FixMethodOrder
 import org.junit.Test
 import org.junit.runner.RunWith
 import org.junit.runners.MethodSorters
+import android.view.View
 import java.io.File
 import java.net.Inet4Address
 import java.net.InetAddress
 import java.net.ServerSocket
 import java.security.KeyStore
+import java.security.KeyStoreException
 import java.security.MessageDigest
 import kotlin.test.assertContentEquals
 import kotlin.test.assertEquals
@@ -241,7 +243,7 @@ class HandoverE2eTest : ScreenTest() {
             await("nothing is missing") { nodes("steht noch aus").isEmpty() }
             s.unpair()
         }
-        see("Noch kein iPhone gekoppelt")
+        see("Kein iPhone gekoppelt")
         finish(a)
     }
 
@@ -253,7 +255,7 @@ class HandoverE2eTest : ScreenTest() {
         // the iPhone cannot keep what it needs to come back
         tap("iPhone koppeln")
         TestPhone().open(code()).use { it.ask(JSONObject().put("op", "unpair").put("reason", "not_saved")) }
-        see("Noch kein iPhone gekoppelt"); see("Das iPhone konnte die Kopplung nicht speichern"); shot("T28-phone-could-not-save")
+        see("Kein iPhone gekoppelt"); see("Das iPhone konnte die Kopplung nicht speichern"); shot("T28-phone-could-not-save")
         pair()
         assertTrue(nodes("nicht speichern").isEmpty())
 
@@ -270,6 +272,30 @@ class HandoverE2eTest : ScreenTest() {
         tap("iPhone koppeln")
         TestPhone().open(code()).use { it.unpair() }
         see("Am iPhone wurde die Kopplung aufgehoben"); shot("T30-ended-on-the-phone")
+        finish(a)
+    }
+
+    /** A key store that fails is not the same as a lost key: the pairing stays, and the page says what is wrong. */
+    @Test fun c3_theKeyCannotBeRead() {
+        val a = start("settings")
+        tap("iPhone koppeln"); TestPhone().open(code()).close(); see("Gekoppelt"); tap("Fertig")
+        see("✓ iPhone gekoppelt")
+        fun reopen() {
+            shell("input keyevent KEYCODE_HOME")
+            // the port is closed already while the key cannot be read, so the page itself says when it has been left
+            await("the page is left") { a.window.decorView.windowVisibility != View.VISIBLE }
+            instr.waitForIdleSync()
+            shell("am start -a android.intent.action.MAIN -c android.intent.category.LAUNCHER -n ${app.packageName}/.MainActivity")
+        }
+        app.transfer.testKeyError = KeyStoreException("test")
+        reopen()
+        see("iPhone nicht erreichbar"); see("Der Karoo kann seinen Schlüssel gerade nicht lesen"); shot("T32-key-unreadable")
+        assertTrue(nodes("✓ iPhone gekoppelt").isEmpty())
+        assertTrue(app.transfer.pairing != null)
+        app.transfer.testKeyError = null
+        reopen()
+        see("✓ iPhone gekoppelt")
+        await("reachable again") { app.transfer.port != null }
         finish(a)
     }
 
