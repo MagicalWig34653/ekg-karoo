@@ -47,6 +47,18 @@ class SessionTest {
         assertEquals(StopResult.ARMED, s.stopTap())   // wieder von vorn, nicht sofort gestoppt
     }
 
+    @Test fun `taking the stop question back makes the next STOPP ask for the full time again`() {
+        val s = session(); s.onRideStart()
+        s.stopTap()
+        now += RecordingSession.ARM_WINDOW_MS - 1_000
+        s.disarmStop()
+        assertEquals(SessionState.RECORDING, s.state)
+        assertEquals(StopResult.ARMED, s.stopTap())   // asks again instead of stopping
+        assertEquals(RecordingSession.ARM_WINDOW_MS, s.armedRemainingMs())
+        now += 2_000                                  // the first question would have expired by now
+        assertEquals(StopResult.STOPPED, s.stopTap())
+    }
+
     @Test fun `Weiter aufzeichnen innerhalb 5 Minuten in derselben Datei mit sichtbarer Luecke`() {
         val d = dir(); val s = session(d); s.onRideStart()
         s.feed(0, ShortArray(650)); s.stopTap(); s.stopTap()
