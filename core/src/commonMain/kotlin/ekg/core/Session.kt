@@ -81,6 +81,12 @@ class RecordingSession(
         }
     }
 
+    /** Takes the stop question back ("Weiter aufzeichnen" instead of the second tap): the next STOPP asks anew. */
+    @JvmSync fun disarmStop() {
+        tick()
+        if (state == SessionState.STOP_ARMED) state = SessionState.RECORDING
+    }
+
     /** „Weiter aufzeichnen“; nur innerhalb von [RESUME_WINDOW_MS] nach STOPP. */
     @JvmSync fun resume(): Boolean {
         tick()

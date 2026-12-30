@@ -157,6 +157,7 @@ class EkgEngine(
     @Throws(IOException::class)
     @JvmSync fun startManual() = begin { session.startManual() }
     @JvmSync fun stopTap(): StopResult = session.stopTap()
+    @JvmSync fun disarmStop() { session.disarmStop() }
     @JvmSync fun resumeRecording() { session.resume() }
     /** „Fertig“ nach STOPP: die angehaltene Aufzeichnung sofort abschließen; eine laufende bleibt. */
     @JvmSync fun finish() { if (session.state == SessionState.STOPPED_RESUMABLE) { session.shutdown(); reset() } }
